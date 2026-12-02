@@ -1061,6 +1061,24 @@ async function pollTick() {
   } finally { pinging = false; }
 }
 setInterval(pollTick, 15000);
+// Tự cập nhật giao diện: index.html gắn ?v=… cho app.js; version.json là phiên bản mới nhất trên GitHub.
+// Có bản mới và đang rảnh tay (không gõ, không mở biểu mẫu, không đang lưu) → tự tải lại trang.
+const MYVER = (() => { try { return new URL(document.currentScript.src).searchParams.get('v') || ''; } catch { return ''; } })();
+async function checkUpdate() {
+  if (!MYVER || document.hidden) return;
+  try {
+    const v = (await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json()).v;
+    if (!v || v === MYVER) return;
+    let tried = ''; try { tried = sessionStorage.getItem('tts-upd') || ''; } catch { /* bỏ qua */ }
+    if (tried === v) return;                                    // đã thử tải lại cho bản này rồi, không lặp
+    if (busy || typing() || !$('#modal').hidden) return;        // đang thao tác: để lần sau
+    try { sessionStorage.setItem('tts-upd', v); } catch { /* bỏ qua */ }
+    location.reload();
+  } catch { /* mất mạng: bỏ qua */ }
+}
+setInterval(checkUpdate, 5 * 60 * 1000);
+document.addEventListener('visibilitychange', checkUpdate);
+setTimeout(checkUpdate, 20000);
 document.addEventListener('visibilitychange', pollTick);
 
 /* ===== Khởi động ===== */
