@@ -415,3 +415,5 @@ body.easy .pstock2 .ps-b{min-height:46px;font-size:16px}
 #elines .aline.v2.cancelled{opacity:.6}
 .linkbtn.bad{color:var(--bad)}
 @media(max-width:640px){.agrid.e3{grid-template-columns:.9fr 1.6fr}}
+/* chọn màu theo mẫu: màu cũ sai danh mục */
+select.badsel{border-color:var(--bad);color:var(--bad)}

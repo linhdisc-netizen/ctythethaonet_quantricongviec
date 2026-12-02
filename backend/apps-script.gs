@@ -562,6 +562,44 @@ function write(p, role) {
         log(op.id, act === 'ok' ? 'Kho duyệt vào kho' : act === 'loi' ? 'Kho duyệt: hàng lỗi' : 'Kho không nhận' + (op.reason ? ' (' + op.reason + ')' : ''));
         return results.push({ ok: true });
       }
+      if (op.t === 'data.rename') {
+        // rules: [{ from: { product, color? }, to: { product?, color? } }] – so khớp không phân biệt hoa/thường, khoảng trắng
+        if (role !== 'chu') return results.push(fail('Chỉ Chủ được chuẩn hoá danh mục'));
+        const rules = (op.rules || []).slice(0, 30).filter(ru => ru && ru.from && ru.from.product && ru.to && (ru.to.product || ru.to.color));
+        const lc = x => String(x === null || x === undefined ? '' : x).trim().toLowerCase().replace(/\s+/g, ' ');
+        const fixTable = (t, spec) => {
+          const pc = t.h[spec.product], cc = t.h[spec.color]; if (!pc || !cc) return 0;
+          let cnt = 0;
+          for (let r = 1; r < t.vals.length; r++) {
+            if (String(cellOf(t, r, 'ID')).trim() === '') continue;
+            for (const ru of rules) {
+              if (lc(t.vals[r][pc - 1]) !== lc(ru.from.product)) continue;
+              if (ru.from.color && lc(t.vals[r][cc - 1]) !== lc(ru.from.color)) continue;
+              if (ru.to.product) t.vals[r][pc - 1] = ru.to.product;
+              if (ru.to.color) t.vals[r][cc - 1] = ru.to.color;
+              cnt++; break;
+            }
+          }
+          if (cnt) {                                         // ghi một lần cho cả cột (nhanh, không ghi từng ô)
+            const rows = t.vals.length - 1;
+            t.sh.getRange(2, pc, rows, 1).setValues(t.vals.slice(1).map(v => [v[pc - 1]]));
+            t.sh.getRange(2, cc, rows, 1).setValues(t.vals.slice(1).map(v => [v[cc - 1]]));
+          }
+          return cnt;
+        };
+        const nO = fixTable(o, ORD), nS = fixTable(s, STK);
+        // Danh mục: cột A = mẫu, cột C = màu (chỉ ghi khi được gửi kèm)
+        const cat = book().getSheetByName(TAB.CAT), C = op.catalog || {};
+        const putCol = (col, arr) => {
+          if (!cat || !Array.isArray(arr) || !arr.length) return;
+          const list = arr.slice(0, 40).map(x => [String(x).trim()]);
+          cat.getRange(2, col, 40, 1).clearContent();
+          cat.getRange(2, col, list.length, 1).setValues(list);
+        };
+        putCol(1, C.products); putCol(3, C.colors);
+        log('DANHMUC', 'Chuẩn hoá tên mẫu/màu: ' + rules.map(ru => (ru.from.product + (ru.from.color ? ' ' + ru.from.color : '')) + ' → ' + ((ru.to.product || ru.from.product) + (ru.to.color ? ' ' + ru.to.color : ''))).join('; ') + ' | ' + nO + ' dòng đơn, ' + nS + ' dòng tồn');
+        return results.push({ ok: true, orders: nO, stock: nS });
+      }
       if (op.t === 'stock.missing') {
         // Đôi tồn đã gán cho đơn không có thật → đôi tồn: Thất thoát (tồn kho không chính xác); đơn: chuyển sang lấy hàng mới; báo Shop
         if (role === 'shop') return results.push(fail('Chỉ Kho mới báo được hàng tồn không có'));

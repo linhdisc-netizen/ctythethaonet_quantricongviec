@@ -27,7 +27,18 @@ function fmtDT(x) {
   const d = new Date(x); return isNaN(d) ? '' : VNFMT.format(d).replace(',', '');
 }
 const fmtD = d => d ? d.slice(8) + '/' + d.slice(5, 7) : '';
-const normColor = s => (s || '').toLowerCase().replace(/[']/g, '').replace(/\s+/g, ' ').trim();
+// Tên cũ / viết sai → tên chuẩn (Shop xác nhận 02/12: Navy = Xanh đen; Kakashi = Katashi)
+const COLOR_ALIAS = { 'navy': 'xanh đen', 'xanh navy': 'xanh đen' };
+const PRODUCT_ALIAS = { 'nagaki kakashi': 'Nagaki Katashi' };
+const normColor = s => { const c = (s || '').toLowerCase().replace(/[']/g, '').replace(/\s+/g, ' ').trim(); return COLOR_ALIAS[c] || c; };
+const prodFix = p => PRODUCT_ALIAS[String(p || '').trim().toLowerCase()] || String(p || '').trim();
+// Màu đúng của từng mẫu (danh sách Shop gửi 02/12). Mẫu không có ở đây (gõ tay) thì màu gõ tự do.
+const CATALOG = {
+  'Nagaki Karyu': ['Vàng', 'Trắng', 'Xanh bích', 'Xanh đen', 'Đen', 'Xanh ngọc'],
+  'Nagaki Katashi': ['Xanh ngọc', 'Xanh rêu', 'Trắng đỏ'],
+  'Kizuma': ['Trắng', 'Xanh ngọc', 'Xanh rêu', 'Xanh bích'],
+  'Nagaki Nekketsu': ['Trắng', 'Trắng đồng', 'Xanh ngọc', 'Xanh rêu'],
+};
 const key = x => [x.product, x.size, x.color].join('|');
 const lineText = x => `${x.product} · ${x.size} · ${cap(x.color)}`;
 // act (không bắt buộc): { label, fn } – hiện thêm một nút trong thông báo (ví dụ "Bấm nhầm? Hoàn tác")
@@ -68,11 +79,11 @@ async function apiWrite(ops) {
   }
 }
 const mapOrders = arr => (arr || []).map(o => ({
-    id: o.id, date: String(o.date).slice(0, 10), product: o.product, size: String(o.size), color: normColor(o.color), code: String(o.code || '').trim(),
+    id: o.id, date: String(o.date).slice(0, 10), product: prodFix(o.product), size: String(o.size), color: normColor(o.color), code: String(o.code || '').trim(),
     kem: String(o.kem || '').trim(), note: String(o.note || '').trim(), fromStock: o.src === 'Hàng tồn', status: ST_TO_CODE[o.st] || 'moi', upd: String(o.upd || ''), notes: o.note ? [String(o.note)] : [],
   })).filter(o => o.product);
 const mapStock = arr => (arr || []).map(x => ({
-    id: x.id, date: String(x.date).slice(0, 10), type: x.type === 'Hàng lấy dư' ? 'du' : x.type === 'Nhập mới' ? 'moi' : 'hoan', product: x.product, size: String(x.size), color: normColor(x.color),
+    id: x.id, date: String(x.date).slice(0, 10), type: x.type === 'Hàng lấy dư' ? 'du' : x.type === 'Nhập mới' ? 'moi' : 'hoan', product: prodFix(x.product), size: String(x.size), color: normColor(x.color),
     ref: String(x.ref || ''), state: x.st === 'Đã dùng' ? 'used' : x.st === 'Lỗi' ? 'loi' : x.st === 'Thất thoát' ? 'mat' : x.st === 'Chờ duyệt' ? 'cho' : x.st === 'Từ chối' ? 'tuchoi' : 'con', used: x.st === 'Đã dùng',
     usedDate: String(x.used || '').slice(0, 10), usedBy: String(x.forOrder || ''), note: String(x.note || '').trim(),
   })).filter(x => x.product);
@@ -85,7 +96,7 @@ const typing = () => { const ae = document.activeElement; return !!(ae && ae.clo
 function build(d) {
   const lc = x => String(x || '').toLowerCase().trim();
   const c = d.cats || {};
-  if (c.products && c.products.length) PRODUCTS = c.products;
+  if (c.products && c.products.length) PRODUCTS = [...new Set(c.products.map(prodFix))];   // tên cũ (Kakashi) gộp vào tên chuẩn
   if (c.sizes && c.sizes.length) SIZES = c.sizes.map(String);
   if (c.colors && c.colors.length) BASE_COLORS = c.colors.map(normColor);
   if (c.kems && c.kems.length) KEMS = ['', ...c.kems.map(lc)];
@@ -205,7 +216,7 @@ $('#logout').onclick = () => logout();
 const can = (...r) => r.includes(role) || role === 'chu';
 const availStock = () => S.stock.filter(s => s.state === 'con');
 const matches = o => availStock().filter(s => key(s) === key(o));
-const colorList = () => [...new Set([...BASE_COLORS, ...S.orders.map(o => o.color), ...S.stock.map(s => s.color)].filter(Boolean))];
+const colorList = () => [...new Set([...Object.values(CATALOG).flat().map(normColor), ...BASE_COLORS, ...S.orders.map(o => o.color), ...S.stock.map(s => s.color)].filter(Boolean))];
 
 // Đổi trạng thái một dòng: cập nhật ngay trên màn hình, server làm phần còn lại (trả tồn, nhật ký…)
 function changeStatus(o, st, ops) {
@@ -318,7 +329,17 @@ const isCustomProd = l => l.custom || (l.product && !PRODUCTS.includes(l.product
 const prodHtml = (l, a) => { const c = isCustomProd(l); return `<select ${a}="productSel">${opts(PRODUCTS, c ? '' : l.product)}<option value="__other__" ${c ? 'selected' : ''}>Khác (gõ tên)…</option></select>`; };
 const prodOther = (l, a) => isCustomProd(l) ? `<input ${a}="product" class="wide" value="${esc(l.product)}" placeholder="Tên sản phẩm gõ tay (ví dụ: tất, bó gối, mẫu mới…)">` : '';
 const sizeList = () => `<datalist id="dl-size">${SIZES.map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
-const canon = nm => PRODUCTS.find(p => p.toLowerCase() === String(nm).trim().toLowerCase()) || String(nm).trim();
+const canon = nm => { const p = prodFix(nm); return PRODUCTS.find(x => x.toLowerCase() === p.toLowerCase()) || p; };
+// Màu của mẫu theo danh mục (null = mẫu gõ tay, màu tự do)
+const catColors = p => CATALOG[canon(p)] || null;
+const colorOk = (p, c) => { const L = catColors(p); return !L || L.some(x => normColor(x) === normColor(c)); };
+// Ô Màu: mẫu có trong danh mục → danh sách chọn (không gõ sai được); mẫu gõ tay → ô gõ tự do
+function colorField(product, value, attr, extra = '') {
+  const L = catColors(product), v = normColor(value);
+  if (!L) return `<input ${attr} list="dl-color" value="${esc(value)}" placeholder="vd: xanh rêu" ${extra}>`;
+  const bad = v && !L.some(x => normColor(x) === v);
+  return `<select ${attr} ${extra} class="${bad ? 'badsel' : ''}"><option value="">— Chọn màu —</option>${L.map(x => `<option value="${esc(normColor(x))}" ${normColor(x) === v ? 'selected' : ''}>${esc(x)}</option>`).join('')}${bad ? `<option value="${esc(v)}" selected>⚠ ${esc(cap(v))} (không có trong danh mục)</option>` : ''}</select>`;
+}
 const kemList = () => `<datalist id="dl-kem">${KEMS.filter(Boolean).map(k => `<option value="${esc(k)}">`).join('')}</datalist>`;
 function lineHtml(l, i) {
   const many = ADD.lines.length > 1;
@@ -327,7 +348,7 @@ function lineHtml(l, i) {
     <div class="agrid">
       <label class="f-prod"><span>Sản phẩm</span>${prodHtml(l, 'data-k')}</label>
       <label class="f-size"><span>Size</span><input data-k="size" list="dl-size" inputmode="numeric" value="${esc(l.size)}" placeholder="vd: 41"></label>
-      <label class="f-color"><span>Màu</span><input data-k="color" list="dl-color" value="${esc(l.color)}" placeholder="vd: xanh rêu"></label>
+      <label class="f-color"><span>Màu</span>${colorField(l.product, l.color, 'data-k="color"')}</label>
       <label class="f-qty"><span>Số đôi</span><input data-k="qty" type="number" min="1" max="20" inputmode="numeric" value="${l.qty}" title="Số đôi giống hệt nhau"></label>
       <label class="f-kem"><span>Đóng kèm <i>(nếu có)</i></span><input data-k="kem" list="dl-kem" value="${esc(l.kem)}" placeholder="vd: 2 tất đen + 1 bó gối"></label>
       ${prodOther(l, 'data-k')}
@@ -427,6 +448,7 @@ function saveOrder(next) {
   if (ADD.lines.some(l => !String(l.product).trim())) return toast('Dòng nào cũng cần có tên sản phẩm');
   if (ADD.lines.some(l => !String(l.size).trim())) return toast('Dòng nào cũng cần có size');
   if (ADD.lines.some(l => !normColor(l.color))) return toast('Dòng nào cũng cần chọn màu');
+  { const x = ADD.lines.find(l => !colorOk(l.product, l.color)); if (x) return toast(`Màu "${cap(normColor(x.color))}" không có ở mẫu ${canon(x.product)} – chọn lại màu`); }
   const old = code && !ADD.extra ? S.orders.filter(o => o.code === code) : [];
   if (old.length && !confirm(old.some(o => o.date === date)
     ? `Mã ${code} đã có đơn cùng ngày ${fmtD(date)}. Thêm các đôi này vào đơn đó?`
@@ -453,7 +475,8 @@ function parseLine(line) {
   const cm = t.match(/\b\d{9,14}\b/); if (cm) { code = cm[0]; t = t.replace(code, ' '); }
   const qm = t.match(/(?:^|\s)[x×]\s?(\d{1,2})\b|\b(\d{1,2})\s?(?:đôi|doi)\b/); if (qm) { qty = +(qm[1] || qm[2]) || 1; t = t.replace(qm[0], ' '); }
   const sm = t.match(/\b(3[5-9]|4[0-6])\b/);
-  const pm = [['karyu', 'Nagaki Karyu'], ['kakashi', 'Nagaki Kakashi'], ['katashi|takashi', 'Nagaki Katashi'], ['netketsu|nekketsu', 'Nagaki Nekketsu'], ['kizuma', 'Kizuma']].find(([r]) => new RegExp(r).test(t));
+  const pm = [['karyu', 'Nagaki Karyu'], ['kakashi|katashi|takashi', 'Nagaki Katashi'], ['netketsu|nekketsu', 'Nagaki Nekketsu'], ['kizuma', 'Kizuma']].find(([r]) => new RegExp(r).test(t));
+  t = t.replace(/\b(xanh )?navy\b/g, 'xanh đen');                 // tên cũ → tên chuẩn
   const color = colorList().sort((a, b) => b.length - a.length).find(c => t.includes(c)) || '';
   return { product: pm && pm[1], size: sm && sm[1], color, code, qty, note, kem: kemFree || (/bó gối/.test(t) ? 'bó gối' : /\btất\b/.test(t) ? 'tất' : '') };
 }
@@ -473,7 +496,7 @@ function bulkPlan(text, auto) {
   const taken = new Set();
   return text.split('\n').map(s => s.trim()).filter(Boolean).map((raw, n) => {
     const x = parseLine(raw); x.raw = raw; x.n = n + 1;
-    x.miss = [!x.product && 'sản phẩm', !x.size && 'size', !x.color && 'màu'].filter(Boolean);
+    x.miss = [!x.product && 'sản phẩm', !x.size && 'size', !x.color && 'màu', x.product && x.color && !colorOk(x.product, x.color) && `màu đúng (${cap(x.color)} không có ở ${x.product}; màu có: ${catColors(x.product).join(', ')})`].filter(Boolean);
     x.old = x.code ? S.orders.find(o => o.code === x.code) : null;
     x.stockIds = [];
     if (!x.miss.length && auto) for (let k = 0; k < x.qty; k++) {
@@ -507,7 +530,7 @@ function bulkDraw() {
       <div>${x.stockIds.length ? `<span class="tag stock">📦 Dùng tồn ${x.stockIds.length}/${x.qty}</span>${x.qty > x.stockIds.length ? ` <span class="tag">${x.qty - x.stockIds.length} hàng mới</span>` : ''}` : '<span class="tag">Hàng mới</span>'}</div>
       ${isDup ? `<label class="bdup"><input type="checkbox" data-bdup="${x.n}" ${BULK.addDup[x.n] ? 'checked' : ''}><span>Mã này đã có đơn ngày ${fmtD(x.old.date)} (${esc(ST[x.old.status])}). Tích để <b>vẫn thêm thành đơn mới</b> (gửi lại, đổi hàng…)</span></label>` : ''}`}
     </div>`; }).join('')}</div>
-  <div class="row"><button class="btn" data-a="bulk-back">← Sửa lại</button><button class="btn pri" data-a="bulk-save" ${pairs ? '' : 'disabled'}>${pairs ? `Đăng ${pairs} đôi` : 'Không có dòng nào để đăng'}</button></div>`);
+  <div class="row"><button class="btn" data-a="close">Huỷ</button><button class="btn" data-a="bulk-back">← Sửa lại</button><button class="btn pri" data-a="bulk-save" ${pairs ? '' : 'disabled'}>${pairs ? `Đăng ${pairs} đôi` : 'Không có dòng nào để đăng'}</button></div>`);
 }
 function bulkSave() {
   if (!BULK) return;
@@ -532,7 +555,7 @@ function eLineHtml(l, i) {
     <div class="agrid e3">
       <label class="f-prod"><span>Sản phẩm</span>${prodHtml(l, 'data-e')}</label>
       <label class="f-size"><span>Size</span><input data-e="size" list="dl-size" inputmode="numeric" value="${esc(l.size)}" placeholder="vd: 41"></label>
-      <label class="f-color"><span>Màu</span><input data-e="color" list="dl-color" value="${esc(l.color)}" placeholder="vd: xanh rêu"></label>
+      <label class="f-color"><span>Màu</span>${colorField(l.product, l.color, 'data-e="color"')}</label>
       <label class="f-kem"><span>Đóng kèm <i>(nếu có)</i></span><input data-e="kem" list="dl-kem" value="${esc(l.kem)}" placeholder="vd: 2 tất đen + 1 bó gối"></label>
       ${prodOther(l, 'data-e')}
       <label class="wide"><span>Ghi chú cho đôi này</span><input data-e="note" value="${esc(l.note)}" placeholder="vd: đóng hộp riêng"></label>
@@ -606,6 +629,7 @@ function saveEdit() {
   });
   if (!ops.length) return closeModal();
   if (EDIT.lines.some(l => !normColor(l.color))) return toast('Dòng nào cũng cần có màu');
+  { const x = EDIT.lines.find(l => l.status !== 'huy' && !colorOk(l.product, l.color)); if (x) return toast(`Màu "${cap(normColor(x.color))}" không có ở mẫu ${canon(x.product)} – chọn lại màu`); }
   if (EDIT.lines.some(l => !String(l.product).trim() || !String(l.size).trim())) return toast('Dòng nào cũng cần có sản phẩm và size');
   if (EDIT.lines.some(l => l.src === 'stock' && !l.stockId)) return toast('Kho không còn tồn đúng mẫu – chọn Hàng mới');
   save(ops); closeModal(); toast('Đang lưu thay đổi…');
@@ -771,7 +795,11 @@ function vStock() {
 
 /* --- Nhập hàng mới (lưới size) --- */
 let NG = null;
-function ngProdDraw() { $('#ng-prod').innerHTML = prodHtml(NG, 'data-ng') + prodOther(NG, 'data-ng'); }
+function ngProdDraw() {
+  $('#ng-prod').innerHTML = prodHtml(NG, 'data-ng') + prodOther(NG, 'data-ng');
+  const cur = $('#ng-color') ? $('#ng-color').value : '', w = $('#ng-colorw');
+  if (w) w.innerHTML = colorField(NG.product, colorOk(NG.product, cur) ? cur : '', 'id="ng-color"', 'style="width:100%"');   // màu theo mẫu đang chọn
+}
 function ngItems() {
   const it = [...document.querySelectorAll('[data-ngs]')].map(i => ({ size: i.dataset.ngs, n: Math.floor(+i.value) || 0 })).filter(x => x.n > 0);
   const o = { size: ($('[data-ngo=size]').value || '').trim(), n: Math.floor(+$('[data-ngo=n]').value) || 0 };
@@ -784,7 +812,7 @@ function newGoodsModal() {
   modal(`<h3>Nhập hàng mới</h3>${role === 'shop' ? '<div class="note">Hàng Shop nhập sẽ <b>chờ Kho kiểm</b>, Kho xác nhận xong mới vào tồn kho.</div>' : ''}
   <div class="fld"><label>Ngày</label><input type="date" id="ng-date" value="${today()}"></div>
   <div class="fld"><label>Sản phẩm</label><div id="ng-prod" class="stackf"></div></div>
-  <div class="fld"><label>Màu</label><input id="ng-color" list="dl-color" placeholder="chọn hoặc gõ"></div>
+  <div class="fld"><label>Màu</label><div id="ng-colorw"></div></div>
   <div class="fld"><label>Nguồn / ghi chú</label><input id="ng-note" placeholder="vd: nhập từ Thể Thao Net (tuỳ chọn)"></div>
   <datalist id="dl-color">${colorList().map(c => `<option value="${esc(c)}">`).join('')}</datalist>${sizeList()}
   <div class="mut" style="margin:8px 0 4px">Số đôi theo size (để trống = 0):</div>
@@ -798,6 +826,7 @@ function ngSave() {
   const color = normColor($('#ng-color').value), prod = canon(NG.product), items = ngItems();
   if (!prod) return toast('Chọn hoặc gõ tên sản phẩm');
   if (!color) return toast('Chọn màu trước nhé');
+  if (!colorOk(prod, color)) return toast('Màu này không có ở mẫu ' + prod + ' – chọn lại màu');
   if (!items.length) return toast('Nhập số đôi ở ít nhất một size');
   const total = items.reduce((a, x) => a + x.n, 0);
   save([{ t: 'stock.addGrid', date: $('#ng-date').value || today(), product: prod, color: cap(color), note: $('#ng-note').value.trim(), items }]);
@@ -880,6 +909,7 @@ function checkModal() {
 function ckSave() {
   const all = [...CK.rows, ...CK.extra].filter(r => String(r.actual).trim() !== '');
   if (all.some(r => !String(r.product).trim() || !String(r.size).trim() || !normColor(r.color))) return toast('Mẫu thêm tay cần đủ sản phẩm, size và màu');
+  { const x = all.find(r => !colorOk(r.product, r.color)); if (x) return toast(`Màu "${cap(normColor(x.color))}" không có ở mẫu ${canon(x.product)} – chọn lại màu`); }
   let lack = 0, over = 0; all.forEach(r => { const d = (+r.actual) - r.book; if (d < 0) lack -= d; if (d > 0) over += d; });
   const msg = all.length ? `Chốt kiểm kho: ${all.length} mẫu đã đếm (thiếu ${lack} đôi → Thất thoát, thừa ${over} đôi → thêm vào kho)?` : 'Chưa nhập mẫu nào. Ghi nhận "đã kiểm kho, tất cả khớp sổ sách"?';
   if (!confirm(msg)) return;
@@ -893,13 +923,14 @@ function newStockModal(pre = {}) {
   <div class="fld"><label>Loại</label><select id="s-type"><option value="hoan">Hàng hoàn</option><option value="du">Hàng lấy dư</option></select></div>
   <div class="fld"><label>Sản phẩm</label><select id="s-product">${opts(PRODUCTS)}</select></div>
   <div class="fld"><label>Size</label><select id="s-size">${opts(SIZES, '40')}</select></div>
-  <div class="fld"><label>Màu</label><input id="s-color" list="dl-c2"><datalist id="dl-c2">${colorList().map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
+  <div class="fld"><label>Màu</label><div id="s-colorw">${colorField(PRODUCTS[0], '', 'id="s-color"', 'style="width:100%"')}</div><datalist id="dl-color">${colorList().map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
   <div class="fld"><label>Mã đơn hoàn</label><input id="s-ref" value="${esc(pre.ref || '')}" placeholder="(nếu có)"></div>
   <div class="fld"><label>Số lượng</label><input id="s-n" type="number" min="1" value="1"></div>
   <div class="row"><button class="btn" data-a="close">Huỷ</button><button class="btn pri" data-a="stock-save">Lưu</button></div>`);
 }
 function saveStock() {
   const color = normColor($('#s-color').value); if (!color) return toast('Chọn màu trước nhé');
+  if (!colorOk($('#s-product').value, color)) return toast('Màu này không có ở mẫu ' + $('#s-product').value + ' – chọn lại màu');
   const n = Math.min(+$('#s-n').value || 1, 50), type = $('#s-type').value;
   save([{ t: 'stock.add', date: today(), type, product: $('#s-product').value, size: $('#s-size').value, color: cap(color), ref: $('#s-ref').value.trim(), n }]);
   closeModal(); toast(`Đang nhập ${n} đôi vào kho…`);
@@ -1142,11 +1173,13 @@ document.addEventListener('input', e => {
     if (CK && el.dataset.ckv) { const arr = el.dataset.ckv[0] === 'r' ? CK.rows : CK.extra; arr[+el.dataset.ckv.slice(1)].actual = el.value; ckSum(); return; }
     if (CK && el.dataset.ckx) { CK.extra[+el.dataset.i][el.dataset.ckx] = el.value; return; }
     if (ADD && el.id === 'a-code') return codeWarn();
+    if (el.id === 's-product') { $('#s-colorw').innerHTML = colorField(el.value, '', 'id="s-color"', 'style="width:100%"'); return; }
     const row = el.closest('[data-i]'), i = row ? +row.dataset.i : -1;
     if (ADD && row && row.parentElement.id === 'alines') {
       const l = ADD.lines[i];
       if (el.dataset.k === 'productSel') {
         if (el.value === '__other__') { l.custom = true; l.product = ''; } else { l.custom = false; l.product = el.value; }
+        if (!colorOk(l.product, l.color)) l.color = '';      // màu cũ không có ở mẫu mới → chọn lại
         l.stockIds = []; l.autoPick = l.src === 'stock'; l.srcManual = false; drawLines();
         if (l.custom) { const inp = document.querySelector(`.aline[data-i="${i}"] [data-k=product]`); if (inp) inp.focus(); }
         return;
@@ -1170,6 +1203,7 @@ document.addEventListener('input', e => {
       const l = EDIT.lines[i];
       if (el.dataset.e === 'productSel') {
         if (el.value === '__other__') { l.custom = true; l.product = ''; } else { l.custom = false; l.product = el.value; }
+        if (!colorOk(l.product, l.color)) l.color = '';      // màu cũ không có ở mẫu mới → chọn lại
         drawE();
         if (l.custom) { const inp = document.querySelector(`#elines .aline[data-i="${i}"] [data-e=product]`); if (inp) inp.focus(); }
         return;
