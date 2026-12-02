@@ -523,26 +523,69 @@ function bulkSave() {
 
 /* ===== Sửa đơn ===== */
 let EDIT = null;
+// Dòng hàng trong "Sửa đơn": cùng bố cục với "Thêm đơn" (có nhãn từng ô), thêm phần "Lấy hàng"
 function eLineHtml(l, i) {
-  return `<div class="aline${l.status === 'huy' ? ' cancelled' : ''}" data-i="${i}">
-    ${prodHtml(l, 'data-e')}<input data-e="size" list="dl-size" value="${esc(l.size)}" placeholder="size">
-    <input data-e="color" list="dl-color" value="${esc(l.color)}"><input data-e="kem" list="dl-kem" value="${esc(l.kem)}" placeholder="đóng kèm">
-    <span>${badge(l.status)}</span>
-    ${l.status === 'huy' ? `<button class="btn sm" data-a="e-reopen" data-i="${i}">Mở lại</button>` : (l.status === 'moi' || l.status === 'khong_co' || role === 'chu') ? `<button class="btn sm bad" data-a="e-cancel" data-i="${i}">Hủy đôi này</button>` : '<span></span>'}
-    ${prodOther(l, 'data-e')}
-    <input data-e="note" class="wide" value="${esc(l.note)}" placeholder="Ghi chú cho đôi này"></div>`;
+  const many = EDIT.lines.length > 1;
+  return `<div class="aline v2${l.status === 'huy' ? ' cancelled' : ''}" data-i="${i}">
+    <div class="ahead"><span>${many ? `<b>Đôi ${i + 1}</b> ` : ''}${badge(l.status)}</span>
+      ${l.status === 'huy' ? `<button class="linkbtn" data-a="e-reopen" data-i="${i}">↺ Mở lại đôi này</button>` : (l.status === 'moi' || l.status === 'khong_co' || role === 'chu') ? `<button class="linkbtn bad" data-a="e-cancel" data-i="${i}">✕ Hủy đôi này</button>` : ''}</div>
+    <div class="agrid e3">
+      <label class="f-prod"><span>Sản phẩm</span>${prodHtml(l, 'data-e')}</label>
+      <label class="f-size"><span>Size</span><input data-e="size" list="dl-size" inputmode="numeric" value="${esc(l.size)}" placeholder="vd: 41"></label>
+      <label class="f-color"><span>Màu</span><input data-e="color" list="dl-color" value="${esc(l.color)}" placeholder="vd: xanh rêu"></label>
+      <label class="f-kem"><span>Đóng kèm <i>(nếu có)</i></span><input data-e="kem" list="dl-kem" value="${esc(l.kem)}" placeholder="vd: 2 tất đen + 1 bó gối"></label>
+      ${prodOther(l, 'data-e')}
+      <label class="wide"><span>Ghi chú cho đôi này</span><input data-e="note" value="${esc(l.note)}" placeholder="vd: đóng hộp riêng"></label>
+    </div>
+    <div id="es-${i}"></div></div>`;
 }
+// Đôi tồn dùng được cho dòng i: đúng mẫu/size/màu, còn hàng, chưa chọn ở dòng khác (+ đôi đang gắn sẵn với dòng này nếu vẫn khớp)
+function eAvail(i) {
+  const l = EDIT.lines[i]; if (!normColor(l.color) || !String(l.size).trim() || !String(l.product).trim()) return [];
+  const k = { product: canon(l.product), size: String(l.size).trim(), color: normColor(l.color) };
+  const taken = new Set(EDIT.lines.filter((x, j) => j !== i && x.src === 'stock').map(x => x.stockId));
+  const own = l.origStockId && S.stock.find(s => s.id === l.origStockId && key(s) === key(k));
+  return [...(own ? [own] : []), ...matches(k).filter(s => !taken.has(s.id) && s.id !== l.origStockId)];
+}
+// Vẽ phần "Lấy hàng" của dòng i (gọi lại mỗi khi đổi mẫu/size/màu/nguồn)
+function eUpd(i) {
+  const l = EDIT.lines[i], el = $('#es-' + i); if (!el) return;
+  const canSrc = l.status === 'moi' || l.status === 'khong_co';
+  if (!canSrc) {
+    el.innerHTML = l.status === 'huy' ? '' : `<div class="srcrow"><span class="mut">Lấy hàng:</span> <b>${l.origSrc === 'stock' ? '📦 Hàng tồn' : 'Hàng mới'}</b> <span class="mut">(đơn đã đóng/giao, không đổi được)</span></div>`;
+    return;
+  }
+  const av = eAvail(i), known = !!normColor(l.color) && !!String(l.size).trim();
+  let note = '';
+  if (l.src === 'stock') {
+    if (!av.length) { l.src = 'new'; l.stockId = ''; if (known) note = '<div class="warn">Kho không còn tồn đúng mẫu này → giữ <b>Hàng mới</b>.</div>'; }
+    else if (!av.some(s => s.id === l.stockId)) l.stockId = av[0].id;           // chọn sẵn đôi tồn đầu tiên khớp mẫu
+  }
+  const off = !av.length;
+  el.innerHTML = `<div class="srcrow"><span class="mut">Lấy hàng:</span>
+      <label><input type="radio" name="esrc-${i}" data-e="src" value="new" ${l.src !== 'stock' ? 'checked' : ''}> Hàng mới</label>
+      <label class="${off ? 'off' : ''}"><input type="radio" name="esrc-${i}" data-e="src" value="stock" ${l.src === 'stock' ? 'checked' : ''} ${off ? 'disabled' : ''}> Dùng tồn
+        ${known ? `<span class="tag stock${off ? ' none' : ''}">${av.length ? 'kho có ' + av.length : 'kho hết'}</span>` : ''}</label></div>
+    ${note}
+    ${l.src === 'stock' ? `<div class="sugg prio"><b>📦 Lấy từ hàng tồn</b> – đôi này sẽ đánh dấu "Đã dùng" khi lưu.
+        ${av.length > 1 ? `<select data-e="stockId" style="width:100%;margin-top:6px">${av.map(s => `<option value="${s.id}" ${s.id === l.stockId ? 'selected' : ''}>${esc(TYPE_TXT[s.type] || 'Hàng tồn')} · nhập ${fmtD(s.date)}${s.ref ? ' · mã hoàn ' + esc(s.ref) : ''}${s.id === l.origStockId ? ' (đang dùng)' : ''}</option>`).join('')}</select>`
+          : `<div class="mut">${esc(TYPE_TXT[av[0].type] || 'Hàng tồn')} · nhập ${fmtD(av[0].date)}${av[0].ref ? ' · mã hoàn ' + esc(av[0].ref) : ''}</div>`}</div>`
+      : av.length ? `<div class="stk-hint"><span>📦 Kho đang có <b>${av.length}</b> đôi đúng mẫu này – có thể chọn <b>Dùng tồn</b>.</span></div>` : ''}`;
+}
+function drawE() { $('#elines').innerHTML = EDIT.lines.map(eLineHtml).join(''); EDIT.lines.forEach((_, j) => eUpd(j)); }
 function editModal(gid) {
   const g = groupOf(gid); if (!g) return;
-  EDIT = { gid, code: g.code, date: g.date, lines: g.items.map(i => ({ id: i.id, product: i.product, size: i.size, color: i.color, kem: i.kem, note: i.note || '', status: i.status, orig: { product: i.product, size: i.size, color: i.color, kem: i.kem, note: i.note || '' } })) };
+  EDIT = { gid, code: g.code, date: g.date, lines: g.items.map(i => { const st = i.fromStock ? stockOf(i) : null; return { id: i.id, product: i.product, size: i.size, color: i.color, kem: i.kem, note: i.note || '', status: i.status,
+    src: i.fromStock ? 'stock' : 'new', origSrc: i.fromStock ? 'stock' : 'new', stockId: st ? st.id : '', origStockId: st ? st.id : '', orig: { product: i.product, size: i.size, color: i.color, kem: i.kem, note: i.note || '' } }; }) };
   modal(`<h3>Sửa đơn ${esc(g.code) || '(chưa có mã)'}</h3>
   <div class="fld"><label>Ngày</label><input type="date" id="e-date" value="${g.date}"></div>
   <div class="fld"><label>Mã đơn</label><input id="e-code" inputmode="numeric" value="${esc(g.code)}"></div>
   <datalist id="dl-color">${colorList().map(c => `<option value="${esc(c)}">`).join('')}</datalist>${kemList()}${sizeList()}
-  <div class="mut" style="margin:10px 0 4px">Hàng trong đơn:</div>
-  <div id="elines">${EDIT.lines.map(eLineHtml).join('')}</div>
-  <button class="btn sm" data-a="e-more" style="margin-top:6px">+ thêm đôi vào đơn này</button>
+  <div class="sec-t">Hàng trong đơn</div>
+  <div id="elines"></div>
+  <button class="btn addline" data-a="e-more">+ Thêm đôi khác vào đơn này</button>
   <div class="row"><button class="btn" data-a="close">Đóng</button><button class="btn pri" data-a="e-save">Lưu thay đổi</button></div>`);
+  drawE();
 }
 function saveEdit() {
   const code = $('#e-code').value.replace(/\D/g, ''), date = $('#e-date').value, g = groupOf(EDIT.gid), ops = [];
@@ -555,11 +598,16 @@ function saveEdit() {
     if (String(l.kem || '').trim() !== l.orig.kem) f.kem = String(l.kem || '').trim();
     if (String(l.note || '').trim() !== l.orig.note) f.note = String(l.note || '').trim();
     if (normColor(l.color) !== l.orig.color) f.color = cap(normColor(l.color));
-    if (Object.keys(f).length) ops.push({ t: 'order.edit', id: l.id, fields: f });
+    // Đổi nguồn hàng: Hàng mới ↔ Hàng tồn (máy chủ kiểm tra lại đôi tồn còn và đúng mẫu)
+    const src = (l.status === 'moi' || l.status === 'khong_co') && (l.src !== l.origSrc || (l.src === 'stock' && l.stockId !== l.origStockId)) ? l.src : '';
+    const op = { t: 'order.edit', id: l.id, fields: f };
+    if (src) { op.src = src; if (src === 'stock') op.stockId = l.stockId; }
+    if (Object.keys(f).length || src) ops.push(op);
   });
   if (!ops.length) return closeModal();
   if (EDIT.lines.some(l => !normColor(l.color))) return toast('Dòng nào cũng cần có màu');
   if (EDIT.lines.some(l => !String(l.product).trim() || !String(l.size).trim())) return toast('Dòng nào cũng cần có sản phẩm và size');
+  if (EDIT.lines.some(l => l.src === 'stock' && !l.stockId)) return toast('Kho không còn tồn đúng mẫu – chọn Hàng mới');
   save(ops); closeModal(); toast('Đang lưu thay đổi…');
 }
 
@@ -1122,11 +1170,13 @@ document.addEventListener('input', e => {
       const l = EDIT.lines[i];
       if (el.dataset.e === 'productSel') {
         if (el.value === '__other__') { l.custom = true; l.product = ''; } else { l.custom = false; l.product = el.value; }
-        $('#elines').innerHTML = EDIT.lines.map(eLineHtml).join('');
+        drawE();
         if (l.custom) { const inp = document.querySelector(`#elines .aline[data-i="${i}"] [data-e=product]`); if (inp) inp.focus(); }
         return;
       }
-      l[el.dataset.e] = el.value; return;
+      l[el.dataset.e] = el.value;
+      if (['product', 'size', 'color', 'src', 'stockId'].includes(el.dataset.e)) EDIT.lines.forEach((_, j) => eUpd(j));   // cập nhật phần Lấy hàng
+      return;
     }
   }
   const f = el.dataset.f; if (!f) return;

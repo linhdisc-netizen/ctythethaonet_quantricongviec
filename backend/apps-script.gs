@@ -435,11 +435,43 @@ function write(p, role) {
           changes.push(map[k] + ': ' + (oldS || '(trống)') + ' → ' + (nv || '(trống)'));
           if (k === 'product' || k === 'size' || k === 'color') itemChanged = true;
         });
-        if (!changes.length) return results.push({ ok: true, changed: 0 });
         const wasStock = String(cellOf(o, r, ORD.src)) === 'Hàng tồn';
-        if (itemChanged && wasStock) freeStockOf(op.id);       // đổi mẫu thì đôi tồn không còn khớp, trả lại kho
+        let freed = false;
+        if (changes.length && itemChanged && wasStock && op.src !== 'stock') { freeStockOf(op.id); freed = true; }   // đổi mẫu thì đôi tồn không còn khớp, trả lại kho
+        // Đổi nguồn hàng (chỉ khi đơn chưa đóng)
+        let srcMsg = '', srcErr = '';
+        if (op.src === 'stock' || op.src === 'new') {
+          const canSrc = cur === 'Chờ đóng' || cur === 'Không có hàng';
+          if (op.src === 'new' && String(cellOf(o, r, ORD.src)) === 'Hàng tồn') {
+            if (!canSrc) srcErr = 'Đơn đã đóng nên không đổi nguồn hàng được';
+            else { freeStockOf(op.id); freed = true; srcMsg = 'Hàng tồn → Hàng mới (trả đôi tồn về kho)'; }
+          } else if (op.src === 'stock') {
+            const key = x => String(x === null || x === undefined ? '' : x).trim().toLowerCase().replace(/\s+/g, ' ');
+            const sr = sIdx[op.stockId];
+            let curStock = 0;
+            for (let k = 1; k < s.vals.length; k++) if (String(cellOf(s, k, STK.forOrder)).trim() === op.id && String(cellOf(s, k, STK.st)) === 'Đã dùng') { curStock = k; break; }
+            const match = !!sr && key(cellOf(s, sr, STK.product)) === key(cellOf(o, r, ORD.product)) && key(cellOf(s, sr, STK.size)) === key(cellOf(o, r, ORD.size)) && key(cellOf(s, sr, STK.color)) === key(cellOf(o, r, ORD.color));
+            if (!canSrc) srcErr = 'Đơn đã đóng nên không đổi nguồn hàng được';
+            else if (curStock && curStock === sr && match) { /* đã dùng đúng đôi này rồi, vẫn khớp mẫu */ }
+            else if (!sr || (sr !== curStock && String(cellOf(s, sr, STK.st)) !== 'Còn hàng')) srcErr = 'Đôi tồn này không còn trong kho (có thể vừa được dùng) – giữ Hàng mới';
+            else if (!match) srcErr = 'Đôi tồn không đúng mẫu / size / màu của đơn – giữ Hàng mới';
+            else {
+              if (curStock) freeStockOf(op.id);            // đang dùng đôi tồn khác → trả đôi cũ
+              setCell(s, sr, STK.st, 'Đã dùng'); setCell(s, sr, STK.used, toDate(todayStr())); setCell(s, sr, STK.forOrder, op.id);
+              setCell(o, r, ORD.src, 'Hàng tồn');
+              log(op.stockId, 'Dùng cho đơn ' + op.id + ' (sửa đơn)');
+              srcMsg = 'Hàng mới → Hàng tồn (' + op.stockId + ')'; freed = false;
+            }
+          }
+        }
+        // Không gán được tồn mới mà mẫu đã đổi → đôi tồn cũ không còn khớp, trả về kho (đơn thành Hàng mới)
+        if (srcErr && itemChanged && !freed && String(cellOf(o, r, ORD.src)) === 'Hàng tồn') { freeStockOf(op.id); freed = true; }
+        if (srcMsg) changes.push('Lấy hàng: ' + srcMsg);
+        if (!changes.length) return results.push(srcErr ? fail(srcErr) : { ok: true, changed: 0 });
         touch(r); log(op.id, 'Sửa: ' + changes.join('; '));
-        return results.push({ ok: true, changed: changes.length, stockFreed: itemChanged && wasStock });
+        const res = { ok: !srcErr, changed: changes.length, stockFreed: freed && !srcMsg };
+        if (srcErr) res.error = srcErr;
+        return results.push(res);
       }
       if (op.t === 'stock.add') {
         if (role === 'shop') return results.push(fail('Shop không được nhập kho'));

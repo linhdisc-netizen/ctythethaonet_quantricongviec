@@ -409,3 +409,9 @@ body.easy nav .cnt.shipc{background:var(--pri)}
 .pstock2 .ps-b{background:var(--card);min-height:40px;font-size:15px;padding:6px 12px}
 body.easy .pstock2 .ps-t{font-size:17px}body.easy .pstock2 .ps-d{font-size:16px}
 body.easy .pstock2 .ps-b{min-height:46px;font-size:16px}
+/* Sửa đơn: bố cục giống Thêm đơn, có phần Lấy hàng */
+@media(min-width:641px){.agrid.e3{grid-template-columns:2fr .8fr 1.3fr}}
+#elines .ahead>span{display:flex;gap:8px;align-items:center}
+#elines .aline.v2.cancelled{opacity:.6}
+.linkbtn.bad{color:var(--bad)}
+@media(max-width:640px){.agrid.e3{grid-template-columns:.9fr 1.6fr}}
