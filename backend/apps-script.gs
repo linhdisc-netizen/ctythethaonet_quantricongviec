@@ -214,7 +214,7 @@ function readTabN(name, header, max) {
 // Hai việc này tự bổ sung một lần (có đánh dấu để không lặp lại); lỗi thì bỏ qua, không ảnh hưởng chạy.
 function ensureSetup(o) {
   const PROPS = PropertiesService.getScriptProperties();
-  if (PROPS.getProperty('setup_v5')) return;                  // đã cài đặt rồi thì bỏ qua
+  if (PROPS.getProperty('setup_v6')) return;                  // đã cài đặt rồi thì bỏ qua
   try {
     const cat = book().getSheetByName(TAB.CAT);
     if (cat && o.h[ORD.st] && String(cat.getRange('E6').getValue()).trim() === '') {
@@ -268,7 +268,11 @@ function ensureSetup(o) {
       PROPS.setProperty('setupV5', '1');
     }
   } catch (err) { /* bỏ qua */ }
-  try { PROPS.setProperty('setup_v5', '1'); } catch (err) { /* bỏ qua */ }
+  try {
+    // Bản 6: file Sheet hiện giờ theo Việt Nam (trước đây múi giờ của file bị trống → Sheet hiện giờ GMT, chậm 7 tiếng)
+    if (!PROPS.getProperty('setupV6')) { fixSheetTimeZone(); PROPS.setProperty('setupV6', '1'); }
+  } catch (err) { /* bỏ qua */ }
+  try { PROPS.setProperty('setup_v6', '1'); } catch (err) { /* bỏ qua */ }
 }
 // Trả cho từng vai trò từ bản chung (giá / chốt tháng chỉ Chủ thấy)
 function forRole(base, role) {
@@ -277,13 +281,41 @@ function forRole(base, role) {
   return res;
 }
 const needFill = (t, spec) => { for (let r = 1; r < t.vals.length; r++) if (String(cellOf(t, r, 'ID')).trim() === '' && String(cellOf(t, r, spec.product)).trim() !== '') return true; return false; };
+// Đặt múi giờ file Sheet = Asia/Ho_Chi_Minh. Ô ngày giờ trong Sheet lưu dạng "giờ đồng hồ" theo múi giờ của file,
+// nên đọc hết ra (thành thời điểm thật) TRƯỚC khi đổi, đổi xong ghi lại đúng các ô đó → hiển thị đúng giờ Việt Nam.
+// Ô có công thức không đụng tới. Múi giờ cũ đã là +07:00 thì chỉ đổi tên, không ghi lại.
+function fixSheetTimeZone() {
+  const ss = book(), VN = 'Asia/Ho_Chi_Minh', cur = ss.getSpreadsheetTimeZone();
+  if (cur === VN) return;
+  let same = false;
+  try { same = !!cur && Utilities.formatDate(new Date(), cur, 'Z') === '+0700'; } catch (err) { same = false; }
+  const keep = same ? [] : ss.getSheets().map(sh => {
+    const r = sh.getDataRange();
+    return { sh: sh, v: r.getValues(), f: r.getFormulas() };
+  });
+  ss.setSpreadsheetTimeZone(VN);
+  SpreadsheetApp.flush();
+  keep.forEach(k => {
+    const rows = k.v.length, cols = rows ? k.v[0].length : 0;
+    for (let c = 0; c < cols; c++) {
+      let r = 0;
+      while (r < rows) {                                    // ghi theo từng đoạn liền nhau trong cột cho nhanh
+        if (!(k.v[r][c] instanceof Date) || k.f[r][c]) { r++; continue; }
+        const start = r, block = [];
+        while (r < rows && k.v[r][c] instanceof Date && !k.f[r][c]) { block.push([k.v[r][c]]); r++; }
+        k.sh.getRange(start + 1, c + 1, block.length, 1).setValues(block);
+      }
+    }
+  });
+  SpreadsheetApp.flush();
+}
 function load(role) {
   const rev = getRev(), ck = 'L6:' + rev;                 // 1 bản chung cho mọi vai trò → sau mỗi lần lưu chỉ tính 1 lần
   const hit = cacheGet(ck);
   if (hit) { const r = forRole(hit, role); r.cached = true; return r; }
   let o = table(TAB.ORD, ORD), s = table(TAB.STK, STK);
   // Chỉ khi cần ghi (cài đặt lần đầu / dòng nhập tay chưa có ID) mới xin khoá, xong trả ngay
-  const setupDone = !!PropertiesService.getScriptProperties().getProperty('setup_v5');
+  const setupDone = !!PropertiesService.getScriptProperties().getProperty('setup_v6');
   if (!setupDone || needFill(o, ORD) || needFill(s, STK)) {
     const lock = LockService.getScriptLock();
     if (lock.tryLock(20000)) {

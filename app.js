@@ -19,6 +19,13 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const today = () => new Date().toLocaleDateString('sv');
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
+// Ngày giờ kiểu Việt Nam: 02/12/2026 21:35:32 (luôn theo giờ Việt Nam, kể cả khi điện thoại đặt múi giờ khác)
+const VNFMT = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+function fmtDT(x) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)/.exec(String(x || ''));
+  if (m) return `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}:${m[6]}`;   // chuỗi từ máy chủ đã là giờ Việt Nam
+  const d = new Date(x); return isNaN(d) ? '' : VNFMT.format(d).replace(',', '');
+}
 const fmtD = d => d ? d.slice(8) + '/' + d.slice(5, 7) : '';
 const normColor = s => (s || '').toLowerCase().replace(/[']/g, '').replace(/\s+/g, ' ').trim();
 const key = x => [x.product, x.size, x.color].join('|');
@@ -85,11 +92,11 @@ function build(d) {
   S.orders = mapOrders(d.orders);
   S.stock = mapStock(d.stock);
   S.rev = d.rev || null;
-  S.comments = d.comments.map(([ts, who, k, text]) => ({ ts: Date.parse(ts) || 0, who, key: String(k), text }));
-  S.log = d.log.map(([ts, who, k, text]) => ({ ts: Date.parse(ts) || 0, who, key: String(k), text }));
+  S.comments = d.comments.map(([ts, who, k, text]) => ({ ts: Date.parse(ts) || 0, at: String(ts), who, key: String(k), text }));
+  S.log = d.log.map(([ts, who, k, text]) => ({ ts: Date.parse(ts) || 0, at: String(ts), who, key: String(k), text }));
   S.pricing = d.pricing || null;
-  S.closes = (d.closes || []).map(([m, who, ts, pairs, shop, partner, margin]) => ({ month: String(m), who, ts: Date.parse(ts) || 0, pairs: +pairs || 0, shop: +shop || 0, partner: +partner || 0, margin: +margin || 0 }));
-  S.checks = (d.checks || []).map(([ts, who, p, sz, c, book, act, diff, action]) => ({ ts: Date.parse(ts) || 0, who, p: String(p), sz: String(sz), c: String(c), book, act, diff, action: String(action || '') }));
+  S.closes = (d.closes || []).map(([m, who, ts, pairs, shop, partner, margin]) => ({ month: String(m), who, ts: Date.parse(ts) || 0, at: String(ts), pairs: +pairs || 0, shop: +shop || 0, partner: +partner || 0, margin: +margin || 0 }));
+  S.checks = (d.checks || []).map(([ts, who, p, sz, c, book, act, diff, action]) => ({ ts: Date.parse(ts) || 0, at: String(ts), who, p: String(p), sz: String(sz), c: String(c), book, act, diff, action: String(action || '') }));
 }
 // Gom các dòng cùng Mã đơn thành kiện. Dòng chưa có mã thì tự là một kiện riêng.
 function buildGroups() {
@@ -568,10 +575,10 @@ function commentModal(gid) {
   <div style="margin:6px 0">${g.items.map(i => `<div class="ln">${esc(lineText(i))} ${itemTags(i)}</div>`).join('')}</div>
   <div style="margin:10px 0">
   ${notes.map(n => `<div class="cm"><small>Ghi chú trong Google Sheet</small><br>${esc(n)}</div>`).join('')}
-  ${cs.map(c => `<div class="cm"><small>${esc(ROLES[c.who] || c.who)} · ${new Date(c.ts).toLocaleString('vi-VN')}</small><br>${esc(c.text)}</div>`).join('')}
+  ${cs.map(c => `<div class="cm"><small>${esc(ROLES[c.who] || c.who)} · ${fmtDT(c.at || c.ts)}</small><br>${esc(c.text)}</div>`).join('')}
   ${cs.length || notes.length ? '' : '<p class="mut">Chưa có trao đổi nào.</p>'}
   </div>
-  ${lg.length ? `<details style="margin-bottom:8px"><summary class="mut">Lịch sử thay đổi (${lg.length})</summary><div class="mut" style="font-size:13px">${lg.map(l => `${new Date(l.ts).toLocaleString('vi-VN')} · ${esc(ROLES[l.who] || l.who)}: ${esc(l.text)}`).join('<br>')}</div></details>` : ''}
+  ${lg.length ? `<details style="margin-bottom:8px"><summary class="mut">Lịch sử thay đổi (${lg.length})</summary><div class="mut" style="font-size:13px">${lg.map(l => `${fmtDT(l.at || l.ts)} · ${esc(ROLES[l.who] || l.who)}: ${esc(l.text)}`).join('<br>')}</div></details>` : ''}
   <div class="chips" style="margin-bottom:8px">${QUICK.map(q => `<span class="chip" data-quick="${esc(q)}">${q}</span>`).join('')}</div>
   <textarea id="cm-text" rows="2" placeholder="Nhắn cho người còn lại…"></textarea>
   <div class="row"><button class="btn" data-a="close">Đóng</button><button class="btn pri" data-a="cm-send" data-g="${gid}">Gửi</button></div>`);
@@ -704,7 +711,7 @@ function vStock() {
   <div class="chips">${[['con', 'Còn hàng ' + av.length], ['used', 'Đã dùng lại ' + n('used')], ['khac', 'Lỗi / thất thoát ' + (n('loi') + n('mat'))], ...(n('tuchoi') ? [['tuchoi', 'Kho không nhận ' + n('tuchoi')]] : []), ['all', 'Tất cả']].map(([k, t]) => `<span class="chip ${view === k ? 'on' : ''}" data-sv="${k}">${t}</span>`).join('')}</div>
   <details class="card" id="stock-info" ${(F.stockInfoOpen ?? innerWidth > 640) ? 'open' : ''}><summary><b>Tồn hiện có theo mẫu</b> <span class="mut">(${Object.keys(piv).length} mẫu · ${av.length} đôi)</span></summary><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
     ${Object.entries(piv).sort().map(([k, c]) => { const [p, sz, cl] = k.split('|'); return `<span class="tag stock">${esc(p)} · ${esc(sz)} · ${esc(cap(cl))} × ${c}</span>`; }).join('') || '<span class="mut">Kho trống</span>'}</div>
-    ${lc ? `<div class="mut" style="margin-top:8px">Lần kiểm kho gần nhất: ${new Date(lc.ts).toLocaleDateString('vi-VN')} · ${esc(lc.who)} · ${esc(lc.action)}</div>` : '<div class="mut" style="margin-top:8px">Chưa có lần kiểm kho nào.</div>'}
+    ${lc ? `<div class="mut" style="margin-top:8px">Lần kiểm kho gần nhất: ${fmtDT(lc.at || lc.ts)} · ${esc(lc.who)} · ${esc(lc.action)}</div>` : '<div class="mut" style="margin-top:8px">Chưa có lần kiểm kho nào.</div>'}
     ${lastBatch.length ? `<details style="margin-top:6px"><summary class="mut">Mẫu lệch ở lần kiểm gần nhất (${lastBatch.length})</summary><div class="mut code">${lastBatch.map(c => esc(`${c.p} · ${c.sz} · ${c.c}: sổ ${c.book} → thực tế ${c.act} (${c.diff > 0 ? '+' : ''}${c.diff})`)).join('<br>')}</div></details>` : ''}</details>
   <div class="list">${rows.slice(0, 400).map(s => {
     const undo = can('kho') && /Hoàn từ đơn D\d+/.test(s.note) && (s.state === 'con' || s.state === 'loi');
@@ -919,7 +926,7 @@ function vClose() {
   $('#main').innerHTML = `<div class="bar"><select data-f="closeMonth">${months.map(m => `<option value="${m}" ${m === month ? 'selected' : ''}>Tháng ${m.slice(5)}/${m.slice(0, 4)}</option>`).join('')}</select>
       <span class="sp"></span><label class="mut" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-a="bill-list" ${F.billList === false ? '' : 'checked'}> Kèm danh sách đơn</label>
       <button class="btn pri" data-a="close-month">Chốt tháng</button></div>
-    ${cl ? `<div class="${changed ? 'warn' : 'note'}">${changed ? '⚠ Số liệu hiện tại khác lúc chốt. ' : '✔ '}Đã chốt ${new Date(cl.ts).toLocaleDateString('vi-VN')} bởi ${esc(cl.who)}: Shop ${fmtM(cl.shop)}đ · đối tác ${fmtM(cl.partner)}đ${changed ? `. Hiện tại: Shop ${fmtM(R.totals.shop)}đ · đối tác ${fmtM(R.totals.partner)}đ. Bấm Chốt tháng để cập nhật.` : '.'}</div>` : ''}
+    ${cl ? `<div class="${changed ? 'warn' : 'note'}">${changed ? '⚠ Số liệu hiện tại khác lúc chốt. ' : '✔ '}Đã chốt ${fmtDT(cl.at || cl.ts)} bởi ${esc(cl.who)}: Shop ${fmtM(cl.shop)}đ · đối tác ${fmtM(cl.partner)}đ${changed ? `. Hiện tại: Shop ${fmtM(R.totals.shop)}đ · đối tác ${fmtM(R.totals.partner)}đ. Bấm Chốt tháng để cập nhật.` : '.'}</div>` : ''}
     ${pend ? `<div class="warn">⚠ Còn ${pend} đôi chờ đóng trong tháng này, chưa được tính phí.</div>` : ''}${noCode ? `<div class="warn">⚠ ${noCode} đôi tính phí chưa có mã đơn.</div>` : ''}
     <div class="grid"><div class="stat"><b>${fmtM(R.totals.pairs)}</b><span>đôi tính phí</span></div><div class="stat"><b>${fmtM(R.totals.shop)}</b><span>thu từ Shop (đ)</span></div>
       <div class="stat"><b>${fmtM(R.totals.partner)}</b><span>trả đối tác (đ)</span></div><div class="stat"><b>${fmtM(R.totals.margin)}</b><span>chênh lệch (đ), chỉ Chủ thấy</span></div></div>
