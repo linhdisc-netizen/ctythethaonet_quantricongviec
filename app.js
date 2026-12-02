@@ -362,20 +362,43 @@ function availFor(i) {
   const taken = new Set(ADD.lines.flatMap((x, j) => j !== i ? x.stockIds : []));
   return matches({ product: canon(l.product), size: String(l.size).trim(), color: normColor(l.color) }).filter(s => !taken.has(s.id));
 }
+// Kho đang có mẫu + size này ở những màu nào (gợi ý khi chưa chọn màu hoặc màu đã chọn hết tồn)
+function stockColors(i) {
+  const l = ADD.lines[i], sz = String(l.size).trim(); if (!sz || !String(l.product).trim()) return [];
+  const taken = new Set(ADD.lines.flatMap((x, j) => j !== i ? x.stockIds : [])), m = {};
+  availStock().filter(s => !taken.has(s.id) && s.product === canon(l.product) && s.size === sz).forEach(s => { m[s.color] = (m[s.color] || 0) + 1; });
+  return Object.entries(m).sort((a, b) => b[1] - a[1]);
+}
 function updSug(i) {
   const l = ADD.lines[i], el = $('#sg-' + i), sc = $('#sc-' + i); if (!el) return;
   const av = availFor(i);
+  // ƯU TIÊN HÀNG TỒN: đủ mẫu/size/màu mà kho có → tự chọn "Dùng tồn" (trừ khi Shop đã tự chọn)
+  const known = !!normColor(l.color) && !!String(l.size).trim();
+  if (known && !l.srcManual) {
+    if (av.length && l.src !== 'stock') { l.src = 'stock'; l.autoPick = true; l.srcAuto = true; }
+    else if (!av.length && l.src === 'stock') { l.src = 'new'; l.stockIds = []; l.srcAuto = false; }   // mẫu này kho hết → về Hàng mới
+    const r = document.querySelector(`input[name="src-${i}"][value="${l.src}"]`); if (r) r.checked = true;
+  }
   if (sc) { const known = !!normColor(l.color) && String(l.size).trim(); sc.textContent = known ? (av.length ? 'kho có ' + av.length : 'kho hết') : ''; sc.classList.toggle('none', !!known && !av.length); }
   const sr = document.querySelector(`#sl-${i} input`); if (sr) { const off = !!normColor(l.color) && !!String(l.size).trim() && !av.length && l.src !== 'stock'; sr.disabled = off; sr.parentElement.classList.toggle('off', off); }
   l.stockIds = l.stockIds.filter(id => av.some(s => s.id === id)).slice(0, l.qty);
-  if (l.src === 'stock') {
+  // Gợi ý màu đang có trong kho (bấm để chọn) – khi chưa chọn màu, hoặc màu đã chọn không có tồn
+  const cols = !av.length ? stockColors(i) : [];
+  const colorHint = cols.length ? `<div class="stk-hint"><span>📦 Kho đang có <b>${esc(canon(l.product))}</b> size <b>${esc(String(l.size).trim())}</b>:</span>
+      ${cols.map(([c, k]) => `<button type="button" class="chip stkc" data-a="al-color" data-i="${i}" data-c="${esc(c)}">${esc(cap(c))} × ${k}</button>`).join('')}
+      <span class="mut">${normColor(l.color) ? '(không có màu bạn chọn – bấm màu khác nếu khách đồng ý)' : '– bấm vào màu để chọn'}</span></div>` : '';
+  if (l.src === 'stock' && av.length) {
     if (l.autoPick) { l.stockIds = av.slice(0, l.qty).map(s => s.id); l.autoPick = false; }
-    el.innerHTML = !normColor(l.color) ? '<div class="mut">Chọn màu trước để xem kho có đôi nào.</div>'
-      : av.length ? `<div class="sugg"><b>Chọn đôi lấy từ kho</b> (tối đa ${l.qty} đôi). Đôi được chọn sẽ được <b>đánh dấu "Đã dùng"</b> và trừ khỏi kho khi lưu đơn.
-        ${av.map(s => `<label><input type="checkbox" data-stk="${s.id}" ${l.stockIds.includes(s.id) ? 'checked' : ''}> ${s.type === 'hoan' ? 'Hàng hoàn' : 'Hàng lấy dư'} ${fmtD(s.date)}${s.ref ? ' · ' + esc(s.ref) : ''}</label>`).join('')}
-        <div class="mut" style="margin-top:4px">${l.stockIds.length}/${l.qty} đôi lấy từ tồn${l.qty > l.stockIds.length ? ' · ' + (l.qty - l.stockIds.length) + ' đôi còn lại lấy hàng mới' : ''}</div></div>`
-      : '<div class="warn">Kho không có tồn đúng mẫu này, các đôi sẽ được lấy hàng mới.</div>';
-  } else el.innerHTML = '';
+    el.innerHTML = `<div class="sugg prio"><b>✅ Ưu tiên hàng tồn: kho đang có ${av.length} đôi đúng mẫu này</b>
+        <div class="mut">Đôi được tick sẽ <b>đánh dấu "Đã dùng"</b> và trừ khỏi kho khi lưu đơn (tối đa ${l.qty} đôi).</div>
+        ${av.map(s => `<label><input type="checkbox" data-stk="${s.id}" ${l.stockIds.includes(s.id) ? 'checked' : ''}> ${TYPE_TXT[s.type] || 'Tồn'} · nhập ${fmtD(s.date)}${s.ref ? ' · mã hoàn ' + esc(s.ref) : ''}</label>`).join('')}
+        <div class="mut" style="margin-top:4px">${l.stockIds.length}/${l.qty} đôi lấy từ tồn${l.qty > l.stockIds.length ? ' · ' + (l.qty - l.stockIds.length) + ' đôi còn lại lấy hàng mới' : ''}</div></div>`;
+  } else if (l.src === 'stock') {
+    el.innerHTML = !normColor(l.color) ? `<div class="mut">Chọn màu để xem kho có đôi nào.</div>${colorHint}` : `<div class="warn">Kho không có tồn đúng mẫu này, đôi sẽ lấy hàng mới.</div>${colorHint}`;
+  } else if (av.length) {
+    el.innerHTML = `<div class="stk-hint"><span>📦 Kho đang có <b>${av.length}</b> đôi đúng mẫu này. Nên dùng tồn trước:</span>
+      <button type="button" class="linkbtn" data-a="al-usestock" data-i="${i}">Dùng tồn</button></div>`;
+  } else el.innerHTML = colorHint;
   updSum();
 }
 function updSum() {
@@ -427,38 +450,69 @@ function parseLine(line) {
   const color = colorList().sort((a, b) => b.length - a.length).find(c => t.includes(c)) || '';
   return { product: pm && pm[1], size: sm && sm[1], color, code, qty, note, kem: kemFree || (/bó gối/.test(t) ? 'bó gối' : /\btất\b/.test(t) ? 'tất' : '') };
 }
-function bulkModal() {
-  modal(`<h3>Dán nhiều đơn</h3><p class="mut">Mỗi dòng một đôi. Các dòng cùng mã đơn sẽ thành một đơn nhiều đôi. Thêm <span class="code">x2</span> hoặc <span class="code">2 đôi</span> nếu có nhiều đôi giống nhau.<br>Ví dụ: <span class="code">nagaki karyu 42 xanh ngọc 802123456789 x2 kèm 2 tất đen ghi chú giao giờ hành chính</span><br>Sau chữ <b>kèm</b> là đồ đóng kèm, sau <b>ghi chú</b> là ghi chú (viết tự do).</p>
-  <textarea id="bulk" rows="9" placeholder="Dán danh sách đơn ở đây…"></textarea>
-  <label style="display:block;margin:8px 0"><input type="checkbox" id="bulk-auto"> Tự dùng hàng tồn nếu kho có đúng mẫu (đôi đó sẽ được <b>đánh dấu Đã dùng</b> và trừ khỏi kho). Không tích thì tất cả lấy hàng mới.</label><div id="bulk-res" class="mut"></div>
-  <div class="row"><button class="btn" data-a="close">Huỷ</button><button class="btn pri" data-a="bulk-save">Thêm các dòng hợp lệ</button></div>`);
-  $('#bulk').oninput = () => {
-    const ls = $('#bulk').value.split('\n').filter(l => l.trim()).map(parseLine);
-    const ok = ls.filter(x => x.product && x.size && x.color), dup = bulkDups(ok);
-    $('#bulk-res').innerHTML = `${ok.length} dòng hợp lệ (${ok.reduce((n, x) => n + x.qty, 0)} đôi)${ls.length - ok.length ? ` · <b style="color:var(--bad)">${ls.length - ok.length} dòng thiếu sản phẩm/size/màu (sẽ bỏ qua)</b>` : ''}`
-      + (dup.length ? `<div class="warn" style="margin-top:6px">⚠ ${dup.length} dòng có mã đã có trong app: ${dup.map(x => `<b>${esc(x.code)}</b> (đơn ngày ${fmtD(x.old.date)}, ${esc(ST[x.old.status])})`).join(', ')}. Khi bấm thêm, app sẽ hỏi có thêm các dòng này không.</div>` : '');
-  };
+// Dán nhiều đơn: bước 1 dán → bước 2 KIỂM TRA từng dòng (mẫu, size, màu, mã, tồn kho, trùng mã) → bước 3 đăng.
+let BULK = null;
+function bulkModal(text = '', auto = true) {
+  BULK = null;
+  modal(`<h3>Dán nhiều đơn <span class="mut steps">Bước 1/2: Dán</span></h3><p class="mut">Mỗi dòng một đôi. Các dòng cùng mã đơn sẽ thành một đơn nhiều đôi. Thêm <span class="code">x2</span> hoặc <span class="code">2 đôi</span> nếu có nhiều đôi giống nhau.<br>Ví dụ: <span class="code">nagaki karyu 42 xanh ngọc 802123456789 x2 kèm 2 tất đen ghi chú giao giờ hành chính</span><br>Sau chữ <b>kèm</b> là đồ đóng kèm, sau <b>ghi chú</b> là ghi chú (viết tự do).</p>
+  <textarea id="bulk" rows="9" placeholder="Dán danh sách đơn ở đây…">${esc(text)}</textarea>
+  <label style="display:block;margin:8px 0"><input type="checkbox" id="bulk-auto" ${auto ? 'checked' : ''}> <b>Ưu tiên dùng hàng tồn</b> nếu kho có đúng mẫu (đôi đó được đánh dấu Đã dùng và trừ khỏi kho). Bỏ tích thì tất cả lấy hàng mới.</label><div id="bulk-res" class="mut"></div>
+  <div class="row"><button class="btn" data-a="close">Huỷ</button><button class="btn pri" data-a="bulk-check">Kiểm tra trước khi đăng →</button></div>`);
+  const upd = () => { const ls = $('#bulk').value.split('\n').filter(l => l.trim()); $('#bulk-res').textContent = ls.length ? `${ls.length} dòng. Bấm "Kiểm tra" để xem từng dòng trước khi đăng.` : ''; };
+  $('#bulk').oninput = upd; upd();
+}
+// Đọc lại toàn bộ và gán hàng tồn (theo thứ tự dòng); dùng cho cả bước kiểm tra và lúc đăng
+function bulkPlan(text, auto) {
+  const taken = new Set();
+  return text.split('\n').map(s => s.trim()).filter(Boolean).map((raw, n) => {
+    const x = parseLine(raw); x.raw = raw; x.n = n + 1;
+    x.miss = [!x.product && 'sản phẩm', !x.size && 'size', !x.color && 'màu'].filter(Boolean);
+    x.old = x.code ? S.orders.find(o => o.code === x.code) : null;
+    x.stockIds = [];
+    if (!x.miss.length && auto) for (let k = 0; k < x.qty; k++) {
+      const st = matches({ product: x.product, size: x.size, color: normColor(x.color) }).find(s => !taken.has(s.id));
+      if (st) { taken.add(st.id); x.stockIds.push(st.id); }
+    }
+    return x;
+  });
+}
+function bulkCheck() {
+  const text = $('#bulk').value, auto = $('#bulk-auto').checked;
+  if (!text.trim()) return toast('Chưa dán dòng nào');
+  BULK = { text, auto, rows: bulkPlan(text, auto), addDup: {} };
+  bulkDraw();
+}
+function bulkDraw() {
+  const R = BULK.rows, ok = R.filter(x => !x.miss.length), dup = ok.filter(x => x.old);
+  const go = ok.filter(x => !x.old || BULK.addDup[x.n]);
+  const pairs = go.reduce((k, x) => k + x.qty, 0), fromStock = go.reduce((k, x) => k + x.stockIds.length, 0);
+  const orders = new Set(go.map(x => x.code || 'dòng' + x.n)).size;
+  modal(`<h3>Kiểm tra trước khi đăng <span class="mut steps">Bước 2/2</span></h3>
+  <div class="bsum"><span><b>${orders}</b> đơn · <b>${pairs}</b> đôi</span>${fromStock ? `<span class="okc">📦 ${fromStock} đôi dùng hàng tồn</span>` : ''}${pairs - fromStock ? `<span>${pairs - fromStock} đôi hàng mới</span>` : ''}${R.length - ok.length ? `<span class="badc">✘ ${R.length - ok.length} dòng lỗi (sẽ bỏ qua)</span>` : ''}${dup.length ? `<span class="warnc">⚠ ${dup.length} dòng trùng mã</span>` : ''}</div>
+  <div class="blist">${R.map(x => {
+    const bad = x.miss.length, isDup = !bad && x.old, skip = bad || (isDup && !BULK.addDup[x.n]);
+    return `<div class="brow${bad ? ' bad' : isDup ? ' dup' : ''}${skip ? ' skip' : ''}">
+      <div class="bh"><span class="bn">${x.n}</span><b class="code">${x.code ? esc(fmtCode(x.code)) : '<i class="mut">chưa có mã</i>'}</b>
+        ${bad ? '<span class="badge b-khong_co">✘ Lỗi</span>' : isDup ? '<span class="badge b-moi">⚠ Trùng mã</span>' : '<span class="badge b-da_giao">✔ OK</span>'}</div>
+      ${bad ? `<div class="berr">Không đọc được <b>${x.miss.join(', ')}</b> → dòng này sẽ bỏ qua. Sửa lại dòng gốc:</div><div class="braw">${esc(x.raw)}</div>`
+        : `<div class="bitem"><b>${esc(x.product)}</b> · Size <b>${esc(x.size)}</b> · ${esc(cap(x.color))}${x.qty > 1 ? ` · <b>× ${x.qty} đôi</b>` : ''}</div>
+      ${x.kem || x.note ? `<div class="mut">${x.kem ? '➕ Kèm: ' + esc(x.kem) : ''}${x.kem && x.note ? ' · ' : ''}${x.note ? '📝 ' + esc(x.note) : ''}</div>` : ''}
+      <div>${x.stockIds.length ? `<span class="tag stock">📦 Dùng tồn ${x.stockIds.length}/${x.qty}</span>${x.qty > x.stockIds.length ? ` <span class="tag">${x.qty - x.stockIds.length} hàng mới</span>` : ''}` : '<span class="tag">Hàng mới</span>'}</div>
+      ${isDup ? `<label class="bdup"><input type="checkbox" data-bdup="${x.n}" ${BULK.addDup[x.n] ? 'checked' : ''}><span>Mã này đã có đơn ngày ${fmtD(x.old.date)} (${esc(ST[x.old.status])}). Tích để <b>vẫn thêm thành đơn mới</b> (gửi lại, đổi hàng…)</span></label>` : ''}`}
+    </div>`; }).join('')}</div>
+  <div class="row"><button class="btn" data-a="bulk-back">← Sửa lại</button><button class="btn pri" data-a="bulk-save" ${pairs ? '' : 'disabled'}>${pairs ? `Đăng ${pairs} đôi` : 'Không có dòng nào để đăng'}</button></div>`);
 }
 function bulkSave() {
-  const ls = $('#bulk').value.split('\n').filter(l => l.trim()).map(parseLine).filter(x => x.product && x.size && x.color);
-  // Dòng có mã đã có trong app: có thể là dán lại lần nữa (bỏ qua) hoặc đơn mới dùng lại mã (gửi lại, đổi hàng) → hỏi
-  const dup = bulkDups(ls);
-  const addDup = dup.length > 0 && confirm(`${dup.length} dòng có mã đã có trong app:\n${dup.map(x => `• ${x.code} – đơn ngày ${fmtD(x.old.date)} (${ST[x.old.status]})`).join('\n')}\n\nOK = vẫn thêm thành đơn mới hôm nay.\nHuỷ = bỏ qua các dòng này (nếu lỡ dán lại lần nữa).`);
-  const dupSet = new Set(dup); let skip = 0; const items = [], auto = $('#bulk-auto') && $('#bulk-auto').checked, taken = new Set();
-  ls.forEach(x => {
-    if (dupSet.has(x) && !addDup) { skip++; return; }
-    for (let k = 0; k < x.qty; k++) {
-      const st = auto ? matches({ product: x.product, size: x.size, color: normColor(x.color) }).find(s => !taken.has(s.id)) : null;
-      if (st) taken.add(st.id);
-      items.push({ d: x, stock: st || null });
-    }
-  });
-  const used = items.filter(i => i.stock).length;
-  if (items.length) addOrders(items);
-  closeModal(); toast(`Đang thêm ${items.length} đôi${used ? `, trừ ${used} đôi khỏi kho tồn` : ''}${skip ? `, bỏ qua ${skip} dòng có mã đã tồn tại` : ''}…`);
+  if (!BULK) return;
+  // Tính lại tồn ngay lúc đăng (dữ liệu có thể vừa cập nhật), giữ nguyên lựa chọn "vẫn thêm" của người dùng
+  const rows = bulkPlan(BULK.text, BULK.auto).filter(x => !x.miss.length && (!x.old || BULK.addDup[x.n]));
+  const items = [];
+  rows.forEach(x => { for (let k = 0; k < x.qty; k++) items.push({ d: x, stock: x.stockIds[k] ? S.stock.find(s => s.id === x.stockIds[k]) : null }); });
+  if (!items.length) return toast('Không có dòng nào để đăng');
+  const used = items.filter(i => i.stock).length, skip = BULK.rows.length - rows.length;
+  addOrders(items); BULK = null;
+  closeModal(); toast(`Đang đăng ${items.length} đôi${used ? `, dùng ${used} đôi hàng tồn` : ''}${skip ? `, bỏ qua ${skip} dòng` : ''}…`);
 }
-// Các dòng dán vào có mã đã có trong app (kèm đơn cũ để báo cho người dùng)
-const bulkDups = ls => ls.filter(x => x.code).map(x => { x.old = S.orders.find(o => o.code === x.code); return x; }).filter(x => x.old);
 
 /* ===== Sửa đơn ===== */
 let EDIT = null;
@@ -525,8 +579,18 @@ function commentModal(gid) {
 
 /* ===== Cần đóng (màn hình của Kho, theo kiện) ===== */
 // Một đôi, viết rõ từng phần: tên to, Size / Màu tách riêng
-const easyLine = i => `<div class="pname">${esc(i.product)}</div><div class="pdet">Size <b>${esc(i.size)}</b> · Màu <b>${esc(cap(i.color))}</b></div>
-  ${i.kem ? `<div class="pkem">➕ Kèm: <b>${esc(i.kem)}</b></div>` : ''}${i.fromStock ? '<div class="pstock">Lấy từ hàng tồn</div>' : ''}${i.note ? `<div class="pnote">📝 ${esc(i.note)}</div>` : ''}`;
+// Đôi tồn đang gán cho dòng đơn này
+const stockOf = i => S.stock.find(s => s.usedBy === i.id && s.state === 'used');
+// Khung nổi bật "LẤY TỪ HÀNG TỒN" (+ nút "Tồn không có" khi đơn còn chờ đóng)
+const stockBox = (i, btn) => {
+  if (!i.fromStock) return '';
+  const s = stockOf(i);
+  return `<div class="pstock2"><div class="ps-t">📦 LẤY TỪ HÀNG TỒN – không lấy hàng mới</div>
+    <div class="ps-d">${s ? `${esc(TYPE_TXT[s.type] || 'Hàng tồn')} · nhập ngày ${fmtD(s.date)}${s.ref ? ' · mã hoàn ' + esc(s.ref) : ''}` : 'Đôi tồn trong kho'}</div>
+    ${btn ? `<button class="btn bad ps-b" data-a="stock-missing" data-id="${i.id}">✗ Tồn không có</button>` : ''}</div>`;
+};
+const easyLine = (i, btn) => `<div class="pname">${esc(i.product)}</div><div class="pdet">Size <b>${esc(i.size)}</b> · Màu <b>${esc(cap(i.color))}</b></div>
+  ${i.kem ? `<div class="pkem">➕ Kèm: <b>${esc(i.kem)}</b></div>` : ''}${stockBox(i, btn)}${i.note ? `<div class="pnote">📝 ${esc(i.note)}</div>` : ''}`;
 const pendHint = () => { const k = pendingStock().length; return k ? `<button class="pendhint" data-tab="stock">📥 Shop gửi về <b>${k}</b> đôi, chờ chị kiểm → <u>Xem</u></button>` : ''; };
 function vPackEasy() {
   const gs = S.groups.filter(g => has(g, 'moi')).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
@@ -547,7 +611,7 @@ function vPackEasy() {
     return `<div class="card ecard"><div class="ecode"><span class="mut">Mã đơn</span>${g.code ? `<b>${esc(fmtCode(g.code))}</b>` : '<b class="nocode">(chưa có mã)</b>'}<span class="mut">Ngày ${fmtD(g.date)}${multi ? ` · <b class="many">${g.active.length} đôi</b>` : ''}</span></div>
       ${todo.map(i => `<div class="ln eln${i.status === 'khong_co' ? ' out' : ''}${TICKS.has(i.id) ? ' done' : ''}">
         ${multi && i.status === 'moi' ? `<label class="etick"><input type="checkbox" data-tick="${i.id}" ${TICKS.has(i.id) ? 'checked' : ''} aria-label="Đã lấy đôi này"></label>` : ''}
-        <div class="einfo">${easyLine(i)}${i.status === 'khong_co' ? '<div class="pout">Đã báo hết hàng</div>' : ''}</div>
+        <div class="einfo">${easyLine(i, i.status === 'moi')}${i.status === 'khong_co' ? '<div class="pout">Đã báo hết hàng</div>' : ''}</div>
         ${multi ? (i.status === 'moi' ? `<button class="btn bad" data-a="line:khong_co" data-id="${i.id}">Hết hàng</button>` : `<button class="btn" data-a="line:moi" data-id="${i.id}">Có hàng lại</button>`) : ''}</div>`).join('')}
       ${n ? `<button class="btn big ok" data-a="g:close" data-g="${g.id}">✓ Đã đóng xong${n > 1 ? ` (${n} đôi)` : ''}</button>` : ''}
       <div class="esub">${!multi && n ? `<button class="btn bad" data-a="g:unavail" data-g="${g.id}">✗ Hết hàng</button>` : ''}<button class="btn" data-a="cm" data-g="${g.id}">💬 Nhắn tin</button></div></div>`;
@@ -585,7 +649,7 @@ function vPack() {
     return `<div class="card kien"><div class="kh"><b class="code">${esc(g.code) || '(chưa có mã)'}</b> <span class="mut">${fmtD(g.date)}</span>
       ${g.active.length > 1 ? `<span class="tag">${g.active.length} đôi</span>` : ''}${kemText(g) ? `<span class="tag">kèm: ${esc(kemText(g))}</span>` : ''}</div>
       ${todo.map(i => `<div class="ln pk"><label>${i.status === 'moi' ? `<input type="checkbox" data-tick="${i.id}" ${TICKS.has(i.id) ? 'checked' : ''}> ` : ''}<span class="${i.status === 'khong_co' ? 'cancelled' : ''}">${esc(lineText(i))}</span> ${itemTags(i)}${i.status === 'khong_co' ? ' <span class="badge b-khong_co">hết hàng</span>' : ''}${i.note ? `<div class="mut note-ln">📝 ${esc(i.note)}</div>` : ''}</label>
-        ${can('kho') ? (i.status === 'moi' ? `<button class="btn sm bad" data-a="line:khong_co" data-id="${i.id}">Hết hàng</button>` : `<button class="btn sm" data-a="line:moi" data-id="${i.id}">Có hàng lại</button>`) : ''}</div>`).join('')}
+        ${can('kho') && i.fromStock && i.status === 'moi' ? `<button class="btn sm bad" data-a="stock-missing" data-id="${i.id}">Tồn không có</button>` : ''}${can('kho') ? (i.status === 'moi' ? `<button class="btn sm bad" data-a="line:khong_co" data-id="${i.id}">Hết hàng</button>` : `<button class="btn sm" data-a="line:moi" data-id="${i.id}">Có hàng lại</button>`) : ''}</div>`).join('')}
       <div class="acts" style="margin-top:8px;justify-content:flex-start">${groupButtons(g)}<button class="btn sm" data-a="cm" data-g="${g.id}">💬</button></div></div>`;
   }).join('')}`;
 }
@@ -595,7 +659,7 @@ const TYPE_TXT = { hoan: 'Hàng hoàn', du: 'Hàng lấy dư', moi: 'Nhập mớ
 function stockBadge(s) {
   if (s.state === 'used') { const o = s.usedBy && S.orders.find(x => x.id === s.usedBy); return `<span class="badge b-da_dong">Đã dùng ${fmtD(s.usedDate)}${o ? ' · ' + esc(o.code || 'đơn mới') : ''}</span>`; }
   if (s.state === 'loi') return '<span class="badge b-khong_co">Lỗi</span>';
-  if (s.state === 'mat') return '<span class="badge b-huy">Thất thoát</span>';
+  if (s.state === 'mat') return /Tồn kho không chính xác/.test(s.note) ? '<span class="badge b-khong_co">⚠ Tồn không chính xác</span>' : '<span class="badge b-huy">Thất thoát</span>';
   if (s.state === 'cho') return '<span class="badge b-moi">⏳ Chờ Kho duyệt</span>';
   if (s.state === 'tuchoi') return '<span class="badge b-huy">Kho không nhận</span>';
   return '<span class="badge b-da_giao">Còn hàng</span>';
@@ -625,7 +689,9 @@ function vStock() {
   const lc = lastCheck(), thisMonth = lc && new Date(lc.ts).toLocaleDateString('sv').slice(0, 7) === today().slice(0, 7);
   const remind = can('kho') && !thisMonth && new Date().getDate() >= 25;
   const lastBatch = lc ? (S.checks || []).filter(c => Math.abs(c.ts - lc.ts) < 5000 && c.p !== '(Chốt kiểm kho)' && +c.diff !== 0) : [];
-  $('#main').innerHTML = `${pendingBox()}${remind && !EASY() ? '<div class="warn">📋 Sắp hết tháng mà chưa kiểm kho tháng này. <button class="btn sm" data-a="check-open">Kiểm kho ngay</button></div>' : ''}
+  const miss = S.stock.filter(s => s.state === 'mat' && /Tồn kho không chính xác/.test(s.note)).length;
+  const missBox = miss && !EASY() && view !== 'khac' ? `<div class="warn">⚠ Kho báo <b>${miss}</b> đôi tồn không có thật (tồn kho không chính xác). <button class="btn sm" data-sv="khac">Xem các đôi này</button></div>` : '';
+  $('#main').innerHTML = `${pendingBox()}${missBox}${remind && !EASY() ? '<div class="warn">📋 Sắp hết tháng mà chưa kiểm kho tháng này. <button class="btn sm" data-a="check-open">Kiểm kho ngay</button></div>' : ''}
   ${EASY() ? `<div class="bigacts">
     <button class="bigbtn" data-a="return-open"><span class="bi">↩</span><span><b>Trả hàng về</b><small>Khách trả hàng: nhập mã đơn</small></span></button>
     <button class="bigbtn" data-a="new-goods"><span class="bi">＋</span><span><b>Nhập hàng mới</b><small>Hàng mới về kho</small></span></button>
@@ -903,9 +969,13 @@ document.addEventListener('click', e => {
     case 'save-order': return saveOrder();
     case 'save-next': return saveOrder(true);
     case 'bulk-save': return bulkSave();
+    case 'bulk-check': return bulkCheck();
+    case 'bulk-back': return BULK ? bulkModal(BULK.text, BULK.auto) : bulkModal();
     case 'close': return closeModal();
     case 'al-add': { const p = ADD.lines[ADD.lines.length - 1]; ADD.lines.push(newLine({ product: p.product, color: p.color, kem: p.kem, size: p.size })); return drawLines(); }
     case 'al-del': ADD.lines.splice(+d.i, 1); return drawLines();
+    case 'al-color': { const l = ADD.lines[+d.i]; l.color = d.c; l.stockIds = []; l.srcManual = false; drawLines(); return; }
+    case 'al-usestock': { const l = ADD.lines[+d.i]; l.src = 'stock'; l.autoPick = true; l.srcManual = true; drawLines(); return; }
     case 'al-note': { ADD.lines[+d.i].showNote = true; drawLines(); const inp = document.querySelector(`.aline[data-i="${d.i}"] [data-k=note]`); if (inp) inp.focus(); return; }
     case 'edit': return editModal(d.g);
     case 'e-cancel': case 'e-reopen': {
@@ -971,6 +1041,16 @@ document.addEventListener('click', e => {
       save([{ t: 'return.undo', id: st.id }]); return render();
     }
     case 'stock-save': return saveStock();
+    case 'stock-missing': {
+      const o = S.orders.find(x => x.id === d.id); if (!o || !o.fromStock) return;
+      if (!confirm('Không tìm thấy đôi tồn này trong kho?\n\nApp sẽ:\n• Đánh dấu đôi tồn đó là "Tồn kho không chính xác"\n• Chuyển đôi này sang LẤY HÀNG MỚI\n• Nhắn cho Shop biết')) return;
+      const s = stockOf(o);
+      if (s) { s.state = 'mat'; s.used = false; s.note = (s.note ? s.note + ' | ' : '') + 'Tồn kho không chính xác: Kho báo không có khi đóng đơn ' + o.id; }
+      o.fromStock = false;
+      S.comments.push({ ts: Date.now(), who: ROLES[role], key: o.id, text: '⚠ Hàng tồn không có trong kho (tồn kho không chính xác). Đôi này chuyển sang lấy HÀNG MỚI.' });
+      save([{ t: 'stock.missing', orderId: o.id }]); render();
+      return toast('Đã báo tồn không có – đôi này chuyển sang lấy hàng mới', null, 6000);
+    }
     case 'rv:ok': case 'rv:loi': case 'rv:reject': case 'rv:all': {
       const act = a.slice(3), list = act === 'all' ? pendingStock() : [S.stock.find(x => x.id === d.id)].filter(Boolean);
       if (!list.length) return;
@@ -1012,17 +1092,17 @@ document.addEventListener('input', e => {
       const l = ADD.lines[i];
       if (el.dataset.k === 'productSel') {
         if (el.value === '__other__') { l.custom = true; l.product = ''; } else { l.custom = false; l.product = el.value; }
-        l.stockIds = []; l.autoPick = l.src === 'stock'; drawLines();
+        l.stockIds = []; l.autoPick = l.src === 'stock'; l.srcManual = false; drawLines();
         if (l.custom) { const inp = document.querySelector(`.aline[data-i="${i}"] [data-k=product]`); if (inp) inp.focus(); }
         return;
       }
       if (el.dataset.k) {
         l[el.dataset.k] = el.dataset.k === 'qty' ? Math.max(1, Math.min(+el.value || 1, 20)) : el.value;
-        if (['product', 'size', 'color'].includes(el.dataset.k)) { l.stockIds = []; l.autoPick = l.src === 'stock'; }
+        if (['product', 'size', 'color'].includes(el.dataset.k)) { l.stockIds = []; l.autoPick = l.src === 'stock'; l.srcManual = false; }   // đổi mẫu → ưu tiên tồn lại từ đầu
         if (el.dataset.k === 'qty' && l.src === 'stock') l.autoPick = true;
         if (['product', 'size', 'color', 'qty'].includes(el.dataset.k)) ADD.lines.forEach((_, j) => updSug(j));
       } else if (el.type === 'radio' && el.name.startsWith('src-')) {
-        l.src = el.value; l.autoPick = el.value === 'stock'; if (el.value === 'new') l.stockIds = [];
+        l.src = el.value; l.srcManual = true; l.srcAuto = false; l.autoPick = el.value === 'stock'; if (el.value === 'new') l.stockIds = [];
         ADD.lines.forEach((_, j) => updSug(j));
       } else if (el.dataset.stk) {
         if (el.checked && l.stockIds.length >= l.qty) { el.checked = false; toast('Dòng này chỉ cần ' + l.qty + ' đôi. Tăng số đôi nếu muốn lấy thêm.'); return; }
@@ -1052,6 +1132,12 @@ document.addEventListener('toggle', e => { if (e.target.id === 'stock-info') F.s
 document.addEventListener('change', e => {
   const t = e.target.dataset && e.target.dataset.tick;
   if (t) { e.target.checked ? TICKS.add(t) : TICKS.delete(t); const ln = e.target.closest('.ln'); if (ln) ln.classList.toggle('done', e.target.checked); }
+  if (BULK && e.target.dataset && e.target.dataset.bdup) {
+    // tích "vẫn thêm" dòng trùng mã → vẽ lại bảng kiểm tra, giữ nguyên vị trí cuộn
+    BULK.addDup[+e.target.dataset.bdup] = e.target.checked;
+    const m = $('#modal'), box = m.querySelector('.mbox'), y1 = m.scrollTop, y2 = box ? box.scrollTop : 0;
+    bulkDraw(); m.scrollTop = y1; const nb = m.querySelector('.mbox'); if (nb) nb.scrollTop = y2;
+  }
 });
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 let pinging = false, ticks = 0;

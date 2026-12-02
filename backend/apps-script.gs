@@ -498,6 +498,26 @@ function write(p, role) {
         log(op.id, act === 'ok' ? 'Kho duyệt vào kho' : act === 'loi' ? 'Kho duyệt: hàng lỗi' : 'Kho không nhận' + (op.reason ? ' (' + op.reason + ')' : ''));
         return results.push({ ok: true });
       }
+      if (op.t === 'stock.missing') {
+        // Đôi tồn đã gán cho đơn không có thật → đôi tồn: Thất thoát (tồn kho không chính xác); đơn: chuyển sang lấy hàng mới; báo Shop
+        if (role === 'shop') return results.push(fail('Chỉ Kho mới báo được hàng tồn không có'));
+        const r = oIdx[op.orderId];
+        if (!r) return results.push(fail('Không thấy đơn ' + op.orderId));
+        let sr = 0;
+        for (let k = 1; k < s.vals.length; k++) if (String(cellOf(s, k, STK.forOrder)).trim() === op.orderId && String(cellOf(s, k, STK.st)) === 'Đã dùng') { sr = k; break; }
+        if (String(cellOf(o, r, ORD.src)) !== 'Hàng tồn' && !sr) return results.push({ ok: false, conflict: true });   // đã có người báo rồi
+        const day = Utilities.formatDate(nowD, tz(), 'dd/MM');
+        if (sr) {
+          const old = String(cellOf(s, sr, STK.note));
+          setCell(s, sr, STK.st, 'Thất thoát');
+          setCell(s, sr, STK.note, (old ? old + ' | ' : '') + 'Tồn kho không chính xác: Kho báo không có khi đóng đơn ' + op.orderId + ' (' + day + ')');
+          log(String(cellOf(s, sr, STK.id)), 'Tồn kho không chính xác – Kho báo không có (đơn ' + op.orderId + ')');
+        }
+        setCell(o, r, ORD.src, 'Mới'); touch(r);
+        log(op.orderId, 'Kho báo hàng tồn không có → chuyển sang lấy hàng mới');
+        cmtRows.push([nowD, ROLE_NAME[role], op.orderId, '⚠ Hàng tồn không có trong kho (tồn kho không chính xác). Đôi này chuyển sang lấy HÀNG MỚI.']);
+        return results.push({ ok: true, stockId: sr ? String(cellOf(s, sr, STK.id)) : '' });
+      }
       if (op.t === 'return.undo') {
         if (role === 'shop') return results.push(fail('Shop không được hoàn tác nhập hoàn'));
         const sr = sIdx[op.id];
