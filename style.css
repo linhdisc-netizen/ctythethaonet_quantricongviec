@@ -373,3 +373,5 @@ body.easy nav .cnt.warnc{background:var(--warn)}
 body.easy .pendbox .ph{font-size:20px}
 body.easy .pend-row .pinfo{font-size:19px}
 @media(max-width:640px){.pend-row .pacts{width:100%}.pend-row .pacts .btn{flex:1 1 auto}}
+/* form Thêm đơn trên điện thoại: nút "Bỏ dòng này" / "+ ghi chú" đủ lớn để bấm */
+@media(max-width:640px){.ahead .linkbtn,[data-a=al-note]{min-height:40px;padding:8px 12px}}

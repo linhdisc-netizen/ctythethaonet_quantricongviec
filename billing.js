@@ -24,11 +24,11 @@
   function computeMonth(lines, month, Praw) {
     const P = normPricing(Praw);
     const kien = {};
-    lines.forEach(l => { if (l.status !== 'huy') { const k = l.code ? 'c' + l.code : 'i' + l.id; kien[k] = (kien[k] || 0) + 1; } });
+    lines.forEach(l => { if (l.status !== 'huy') { const k = l.code ? 'c' + l.code + '|' + l.date : 'i' + l.id; kien[k] = (kien[k] || 0) + 1; } });
     const counted = l => l.status === 'da_dong' || l.status === 'da_giao' || (l.status === 'hoan' && P.count_returned === 'Có');
     const byDay = {}, rows = [];
     lines.filter(l => String(l.date).startsWith(month) && counted(l)).forEach(l => {
-      const n = kien[l.code ? 'c' + l.code : 'i' + l.id] || 1;
+      const n = kien[l.code ? 'c' + l.code + '|' + l.date : 'i' + l.id] || 1;
       const bulk = P.bulk_on === 'Có' && n > P.bulk_min, big = bulk && n > P.shop_bulk_big_min;
       const d = byDay[l.date] = byDay[l.date] || { date: l.date, normal: 0, bulk: 0, bulkBig: 0 };
       if (!bulk) d.normal++; else if (big) d.bulkBig++; else d.bulk++;

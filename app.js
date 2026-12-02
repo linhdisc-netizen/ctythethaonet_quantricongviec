@@ -84,7 +84,8 @@ function build(d) {
 // Gom các dòng cùng Mã đơn thành kiện. Dòng chưa có mã thì tự là một kiện riêng.
 function buildGroups() {
   const m = new Map();
-  S.orders.forEach(o => { const k = o.code ? 'c' + o.code : 'i' + o.id; if (!m.has(k)) m.set(k, []); m.get(k).push(o); });
+  // cùng mã nhưng khác ngày (gửi lại, đổi hàng) = đơn riêng
+  S.orders.forEach(o => { const k = o.code ? 'c' + o.code + '|' + o.date : 'i' + o.id; if (!m.has(k)) m.set(k, []); m.get(k).push(o); });
   S.groups = [...m.values()].map(items => {
     items.sort((a, b) => a.id.localeCompare(b.id));
     const act = items.filter(i => i.status !== 'huy');
@@ -211,16 +212,10 @@ function groupAction(g, act) {
   else if (act === 'cancel') mv('huy', 'moi', 'khong_co', ...(role === 'chu' ? ['da_dong', 'da_giao'] : []));
   if (!ops.length) return toast('Không có gì để đổi');
   save(ops); render();
-  // Kho: luôn cho "Hoàn tác" ngay trong thông báo, phòng bấm nhầm (trừ đơn dùng hàng tồn – hoàn tác ở tab Đơn hàng)
-  const MSG = { close: 'Đã đóng xong', unavail: 'Đã báo hết hàng', deliver: 'Đã chuyển sang Đã giao' };
-  if (EASY() && MSG[act]) {
-    const text = g.code ? `Đơn ${fmtCode(g.code)}: ${MSG[act].toLowerCase()}` : MSG[act];
-    if (act === 'close' && changed.some(c => c.stock)) return toast(text);
-    toast(text, { label: 'Bấm nhầm? Hoàn tác', fn: () => {
-      const back = []; changed.forEach(c => { if (c.i.status === c.to) changeStatus(c.i, c.from, back); });
-      if (back.length) { save(back); render(); toast('Đã hoàn tác'); }
-    } });
-  }
+  // Kho: chỉ báo bằng chữ. KHÔNG đặt nút "Hoàn tác" trong thông báo: thực tế (29/11) Kho tưởng đó là nút "OK"
+  // và bấm vào, làm đơn vừa đóng bị mở lại. Bấm nhầm thì mở lại ở khung "Đã đóng hôm nay" (có hỏi lại).
+  const MSG = { close: '✓ Đã đóng xong', unavail: 'Đã báo hết hàng', deliver: 'Đã chuyển sang Đã giao' };
+  if (EASY() && MSG[act]) toast(g.code ? `${MSG[act]} – đơn ${fmtCode(g.code)}` : MSG[act]);
 }
 function groupButtons(g) {
   const n = g.items.filter(i => i.status === 'moi').length, b = [];
@@ -336,8 +331,11 @@ function newOrderModal(pre = {}) {
 }
 function codeWarn() {
   const el = $('#a-codewarn'), c = $('#a-code'); if (!el || !c || ADD.extra) return;
-  const code = c.value.replace(/D/g, ''), g = code.length >= 6 && S.groups.find(x => x.code === code);
-  el.innerHTML = g ? `<div class="warn">⚠ Mã này đã có đơn ngày ${fmtD(g.date)}: ${g.active.length} đôi, ${esc(ST[g.status])}. Lưu sẽ <b>thêm đôi vào đơn đó</b>.</div>` : '';
+  const code = c.value.replace(/\D/g, ''), date = ($('#a-date') || {}).value || today();
+  const gs = code.length >= 6 ? S.groups.filter(x => x.code === code) : [], same = gs.find(x => x.date === date), g = same || gs[0];
+  el.innerHTML = !g ? '' : same
+    ? `<div class="warn">⚠ Mã này đã có đơn cùng ngày ${fmtD(g.date)}: ${g.active.length} đôi, ${esc(ST[g.status])}. Lưu sẽ <b>thêm đôi vào đơn đó</b>.</div>`
+    : `<div class="warn">⚠ Mã này đã dùng cho đơn ngày ${fmtD(g.date)} (${esc(ST[g.status])}). Nếu là đơn mới (gửi lại, đổi hàng…) cứ lưu, app tạo <b>đơn riêng ngày ${fmtD(date)}</b>.</div>`;
 }
 function drawLines() { $('#alines').innerHTML = ADD.lines.map(lineHtml).join(''); ADD.lines.forEach((_, i) => updSug(i)); }
 // Đôi tồn đúng mẫu của dòng i (trừ những đôi đã chọn ở dòng khác)
@@ -381,7 +379,10 @@ function saveOrder(next) {
   if (ADD.lines.some(l => !String(l.product).trim())) return toast('Dòng nào cũng cần có tên sản phẩm');
   if (ADD.lines.some(l => !String(l.size).trim())) return toast('Dòng nào cũng cần có size');
   if (ADD.lines.some(l => !normColor(l.color))) return toast('Dòng nào cũng cần chọn màu');
-  if (code && !ADD.extra && S.orders.some(o => o.code === code) && !confirm('Mã đơn này đã có trong sheet. Vẫn thêm các đôi này vào đơn đó?')) return;
+  const old = code && !ADD.extra ? S.orders.filter(o => o.code === code) : [];
+  if (old.length && !confirm(old.some(o => o.date === date)
+    ? `Mã ${code} đã có đơn cùng ngày ${fmtD(date)}. Thêm các đôi này vào đơn đó?`
+    : `Mã ${code} đã dùng cho đơn ngày ${fmtD(old[0].date)} (${ST[old[0].status]}).\nNếu đây là đơn MỚI (gửi lại, đổi hàng…) bấm OK để thêm thành đơn riêng ngày ${fmtD(date)}.`)) return;
   const items = [], onote = ($('#a-note') ? $('#a-note').value.trim() : '');
   ADD.lines.forEach((l, li) => {
     const n = Math.max(1, Math.min(+l.qty || 1, 20));
@@ -415,15 +416,19 @@ function bulkModal() {
   <div class="row"><button class="btn" data-a="close">Huỷ</button><button class="btn pri" data-a="bulk-save">Thêm các dòng hợp lệ</button></div>`);
   $('#bulk').oninput = () => {
     const ls = $('#bulk').value.split('\n').filter(l => l.trim()).map(parseLine);
-    const ok = ls.filter(x => x.product && x.size && x.color);
-    $('#bulk-res').textContent = `${ok.length} dòng hợp lệ (${ok.reduce((n, x) => n + x.qty, 0)} đôi)${ls.length - ok.length ? ` · ${ls.length - ok.length} dòng thiếu sản phẩm/size/màu (sẽ bỏ qua)` : ''}`;
+    const ok = ls.filter(x => x.product && x.size && x.color), dup = bulkDups(ok);
+    $('#bulk-res').innerHTML = `${ok.length} dòng hợp lệ (${ok.reduce((n, x) => n + x.qty, 0)} đôi)${ls.length - ok.length ? ` · <b style="color:var(--bad)">${ls.length - ok.length} dòng thiếu sản phẩm/size/màu (sẽ bỏ qua)</b>` : ''}`
+      + (dup.length ? `<div class="warn" style="margin-top:6px">⚠ ${dup.length} dòng có mã đã có trong app: ${dup.map(x => `<b>${esc(x.code)}</b> (đơn ngày ${fmtD(x.old.date)}, ${esc(ST[x.old.status])})`).join(', ')}. Khi bấm thêm, app sẽ hỏi có thêm các dòng này không.</div>` : '');
   };
 }
 function bulkSave() {
   const ls = $('#bulk').value.split('\n').filter(l => l.trim()).map(parseLine).filter(x => x.product && x.size && x.color);
-  const have = new Set(S.orders.map(o => o.code).filter(Boolean)); let skip = 0; const items = [], auto = $('#bulk-auto') && $('#bulk-auto').checked, taken = new Set();
+  // Dòng có mã đã có trong app: có thể là dán lại lần nữa (bỏ qua) hoặc đơn mới dùng lại mã (gửi lại, đổi hàng) → hỏi
+  const dup = bulkDups(ls);
+  const addDup = dup.length > 0 && confirm(`${dup.length} dòng có mã đã có trong app:\n${dup.map(x => `• ${x.code} – đơn ngày ${fmtD(x.old.date)} (${ST[x.old.status]})`).join('\n')}\n\nOK = vẫn thêm thành đơn mới hôm nay.\nHuỷ = bỏ qua các dòng này (nếu lỡ dán lại lần nữa).`);
+  const dupSet = new Set(dup); let skip = 0; const items = [], auto = $('#bulk-auto') && $('#bulk-auto').checked, taken = new Set();
   ls.forEach(x => {
-    if (x.code && have.has(x.code)) { skip++; return; }      // mã đã có trong sheet thì bỏ qua (dán lại lần nữa)
+    if (dupSet.has(x) && !addDup) { skip++; return; }
     for (let k = 0; k < x.qty; k++) {
       const st = auto ? matches({ product: x.product, size: x.size, color: normColor(x.color) }).find(s => !taken.has(s.id)) : null;
       if (st) taken.add(st.id);
@@ -434,6 +439,8 @@ function bulkSave() {
   if (items.length) addOrders(items);
   closeModal(); toast(`Đang thêm ${items.length} đôi${used ? `, trừ ${used} đôi khỏi kho tồn` : ''}${skip ? `, bỏ qua ${skip} dòng có mã đã tồn tại` : ''}…`);
 }
+// Các dòng dán vào có mã đã có trong app (kèm đơn cũ để báo cho người dùng)
+const bulkDups = ls => ls.filter(x => x.code).map(x => { x.old = S.orders.find(o => o.code === x.code); return x; }).filter(x => x.old);
 
 /* ===== Sửa đơn ===== */
 let EDIT = null;
@@ -854,6 +861,7 @@ document.addEventListener('click', e => {
       g.items.forEach(i => TICKS.delete(i.id));
     }
     if (act === 'cancel' && !confirm('Hủy cả đơn này? Hàng tồn đã dùng (nếu có) sẽ được trả lại kho.')) return;
+    if (act === 'undo' && !confirm(has(g, 'da_giao') ? `Đưa đơn ${g.code || ''} từ "Đã giao" về "Đã đóng"?` : `Mở lại đơn ${g.code || ''}? Đơn sẽ quay về "Chờ đóng".`)) return;
     return groupAction(g, act);
   }
   if (a.startsWith('line:')) { const o = S.orders.find(x => x.id === d.id), ops = []; if (o) { changeStatus(o, a.slice(5), ops); save(ops); render(); } return; }
