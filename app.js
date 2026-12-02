@@ -255,6 +255,8 @@ const itemTags = i => `${i.kem ? `<span class="tag">${esc(i.kem)}</span>` : ''}$
 /* ===== Đơn hàng (theo kiện) ===== */
 function filteredGroups() {
   const q = F.q.toLowerCase();
+  if (F.st === 'cho_giao') return S.groups.filter(g => g.status === 'da_dong' && (!q || g.items.some(o => (o.code + ' ' + o.product + ' ' + o.color + ' ' + o.size).toLowerCase().includes(q))))
+    .sort((a, b) => a.date.localeCompare(b.date));
   return S.groups.filter(g => (!F.date || g.date === F.date) && (!F.st || g.status === F.st) &&
     (!q || g.items.some(o => (o.code + ' ' + o.product + ' ' + o.color + ' ' + o.size).toLowerCase().includes(q))));
 }
@@ -273,7 +275,11 @@ function vOrders() {
   const base = S.groups.filter(g => !F.date || g.date === F.date);
   const cnt = st => base.filter(g => g.status === st).length;
   const rows = filteredGroups();
+  const choGiao = S.groups.filter(g => g.status === 'da_dong').length;
   const chips = [['', 'Tất cả', base.length], ...Object.keys(ST).map(k => [k, ST[k], cnt(k)])].filter(([k, , c]) => k === '' || c > 0 || F.st === k);
+  // "Chờ giao" luôn đứng ngay sau "Chờ đóng" (đếm mọi ngày)
+  chips.splice(chips.findIndex(([k]) => k === 'moi') + 1 || 1, 0, ['cho_giao', '🚚 Chờ giao', choGiao]);
+  const canDeliver = can('kho', 'shop') && F.st === 'cho_giao' && rows.length > 0;
   $('#main').innerHTML = `
   <div class="bar">
     <select data-f="date"><option value="">Tất cả ngày</option>${dates.map(d => `<option value="${d}" ${d === F.date ? 'selected' : ''}>${fmtD(d)}/${d.slice(0, 4)}</option>`).join('')}</select>
@@ -282,7 +288,8 @@ function vOrders() {
     <details class="more"><summary class="btn ic" aria-label="Thêm tuỳ chọn">⋯</summary><div class="menu">${can('shop') ? '<button data-a="bulk">Dán nhiều đơn</button>' : ''}<button data-a="csv">Xuất CSV</button><button data-a="reload">Tải lại dữ liệu</button></div></details>
   </div>
   <div class="chips">${chips.map(([k, t, c]) => `<span class="chip ${F.st === k ? 'on' : ''}" data-st="${k}">${t} ${c}</span>`).join('')}</div>
-  <div class="list">${rows.slice(0, 300).map(ordRow).join('') || '<div class="empty">Không có đơn nào.</div>'}</div>${rows.length > 300 ? `<p class="mut">Đang hiện 300/${rows.length} đơn – hãy lọc theo ngày.</p>` : ''}`;
+  ${F.st === 'cho_giao' ? `<div class="note cg"><span>🚚 Đơn đã đóng, chưa giao cho bên vận chuyển (tính <b>mọi ngày</b>, cũ nhất ở trên).</span>${canDeliver ? ` <button class="btn ok" data-a="deliver-all">Đã giao hết ${rows.length} đơn</button>` : ''}</div>` : ''}
+  <div class="list">${rows.slice(0, 300).map(ordRow).join('') || `<div class="empty">${F.st === 'cho_giao' ? 'Không có đơn nào chờ giao.' : 'Không có đơn nào.'}</div>`}</div>${rows.length > 300 ? `<p class="mut">Đang hiện 300/${rows.length} đơn – hãy lọc theo ngày.</p>` : ''}`;
 }
 
 /* ===== Thêm đơn (nhiều đôi) ===== */
@@ -907,6 +914,12 @@ document.addEventListener('click', e => {
       const values = {}; document.querySelectorAll('[data-pr]').forEach(i => { values[i.dataset.pr] = i.value.trim(); });
       S.pricing = { ...(S.pricing || {}), ...values };
       save([{ t: 'pricing.save', values }]); return toast('Đã lưu bảng giá');
+    }
+    case 'deliver-all': {
+      const gs = filteredGroups(); if (!gs.length) return;
+      if (!confirm(`Đánh dấu "Đã giao" cho ${gs.length} đơn đang chờ giao?`)) return;
+      const ops = []; gs.forEach(g => g.items.filter(i => i.status === 'da_dong').forEach(i => changeStatus(i, 'da_giao', ops)));
+      save(ops); render(); return toast(`Đã giao ${gs.length} đơn`);
     }
     case 'csv': return exportCSV();
     case 'new-stock': return newStockModal();
