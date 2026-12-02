@@ -24,10 +24,10 @@ const normColor = s => (s || '').toLowerCase().replace(/[']/g, '').replace(/\s+/
 const key = x => [x.product, x.size, x.color].join('|');
 const lineText = x => `${x.product} · ${x.size} · ${cap(x.color)}`;
 // act (không bắt buộc): { label, fn } – hiện thêm một nút trong thông báo (ví dụ "Bấm nhầm? Hoàn tác")
-function toast(t, act) {
+function toast(t, act, ms) {
   const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toast.t);
   if (act) { const b = document.createElement('button'); b.className = 'tbtn'; b.textContent = act.label; b.onclick = () => { e.hidden = true; act.fn(); }; e.append(b); }
-  toast.t = setTimeout(() => e.hidden = true, act ? 8000 : 3200);
+  toast.t = setTimeout(() => e.hidden = true, ms || (act ? 8000 : 3200));
 }
 // Chế độ dễ dùng cho Kho: chữ to, nút to, ít lựa chọn
 const EASY = () => role === 'kho';
@@ -46,9 +46,19 @@ const TICKS = new Set();   // món đã tick khi nhặt hàng (chỉ trên màn 
 async function api(action, x = {}) {
   if (!API) throw new Error('Chưa cấu hình link Apps Script (config.js)');
   const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pw: PW, action, ...x }) });
-  const j = await r.json();
-  if (j.error) throw new Error(j.error);
+  let j;
+  try { j = await r.json(); } catch { const e = new Error('Máy chủ Google đang bận, chưa lưu được'); e.busy = true; throw e; }   // trả trang lỗi thay vì dữ liệu
+  if (j.error) { const e = new Error(j.error); e.busy = !!j.busy; throw e; }
   return j;
+}
+// Ghi: máy chủ bận (đang có người khác lưu) thì tự thử lại, chờ lâu dần
+async function apiWrite(ops) {
+  for (let k = 0; ; k++) {
+    try { return await api('write', { ops }); } catch (e) {
+      if (!e.busy || k >= 4) throw e;
+      setSync('Máy chủ bận, đang thử lại…'); await new Promise(r => setTimeout(r, 1500 * (k + 1)));
+    }
+  }
 }
 const mapOrders = arr => (arr || []).map(o => ({
     id: o.id, date: String(o.date).slice(0, 10), product: o.product, size: String(o.size), color: normColor(o.color), code: String(o.code || '').trim(),
@@ -106,7 +116,7 @@ let busy = 0, chain = Promise.resolve(), gen = 0, needReload = false;
 function save(ops) {
   busy++; gen++; setSync('Đang lưu…');
   if (ops.some(o => /^(comment|pricing\.save|month\.close|stocktake\.save)$/.test(o.t))) needReload = true;
-  chain = chain.then(() => api('write', { ops })).then(r => {
+  chain = chain.then(() => apiWrite(ops)).then(r => {
     if (r.orders && r.stock) {
       // Chỉ lấy dữ liệu máy chủ khi đây là lượt lưu cuối đang chờ. Nếu còn lượt sau (bấm liên tiếp nhiều đơn),
       // giữ nguyên màn hình để các đơn vừa bấm không hiện lại; lượt cuối sẽ trả dữ liệu đầy đủ.
@@ -119,7 +129,7 @@ function save(ops) {
     if (rs.some(x => x.stockTaken)) toast('Đôi tồn đã có người dùng trước nên đơn được tạo như hàng mới.');
     else if (rs.some(x => x.conflict)) toast('Có đơn vừa được người khác thay đổi. Đã tải lại dữ liệu mới nhất.');
     else { const bad = rs.find(x => x.error); if (bad) toast(bad.error); else if (rs.some(x => x.stockFreed)) toast('Đã đổi mẫu nên đôi tồn được trả lại kho.'); }
-  }).catch(e => { toast(e.message); needReload = true; }).then(async () => {
+  }).catch(e => { toast('⚠ Chưa lưu được: ' + e.message + '. Bấm lại giúp nhé.', null, 9000); needReload = true; }).then(async () => {
     busy--;
     if (busy) return;
     if (needReload) { needReload = false; await refresh(true); }

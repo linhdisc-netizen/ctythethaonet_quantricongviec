@@ -51,12 +51,15 @@ function doPost(e) {
   if (!role) return out({ error: 'Sai mật khẩu' });
   if (p.action === 'login') return out({ role: role });
   if (p.action === 'ping') return out({ rev: getRev() });          // app hỏi "dữ liệu có đổi không" – không mở Sheet
+  // Tải dữ liệu: KHÔNG giữ khoá (trước đây mỗi lần tải ~6 giây giữ khoá, lệnh lưu phải xếp hàng tới mức bị bỏ).
+  if (p.action === 'load') {
+    try { return out(load(role)); } catch (err) { return out({ error: String((err && err.message) || err) }); }
+  }
+  if (p.action !== 'write') return out({ error: 'Action không hợp lệ' });
   const lock = LockService.getScriptLock();
-  lock.waitLock(25000);
+  if (!lock.tryLock(30000)) return out({ error: 'Máy chủ đang bận', busy: true });   // app tự thử lại
   try {
-    if (p.action === 'load') return out(load(role));
-    if (p.action === 'write') return out(write(p, role));
-    return out({ error: 'Action không hợp lệ' });
+    return out(write(p, role));
   } catch (err) {
     return out({ error: String((err && err.message) || err) });
   } finally { lock.releaseLock(); }
@@ -267,22 +270,39 @@ function ensureSetup(o) {
   } catch (err) { /* bỏ qua */ }
   try { PROPS.setProperty('setup_v5', '1'); } catch (err) { /* bỏ qua */ }
 }
+// Trả cho từng vai trò từ bản chung (giá / chốt tháng chỉ Chủ thấy)
+function forRole(base, role) {
+  const res = Object.assign({}, base, { role: role });
+  if (role !== 'chu') { delete res.pricing; delete res.closes; }
+  return res;
+}
+const needFill = (t, spec) => { for (let r = 1; r < t.vals.length; r++) if (String(cellOf(t, r, 'ID')).trim() === '' && String(cellOf(t, r, spec.product)).trim() !== '') return true; return false; };
 function load(role) {
-  const rev = getRev(), ck = 'L5:' + role + ':' + rev;
+  const rev = getRev(), ck = 'L6:' + rev;                 // 1 bản chung cho mọi vai trò → sau mỗi lần lưu chỉ tính 1 lần
   const hit = cacheGet(ck);
-  if (hit) { hit.cached = true; return hit; }
-  const o = table(TAB.ORD, ORD), s = table(TAB.STK, STK);
-  ensureSetup(o);
-  fillMissing(o, ORD, 'D', { 'Nguồn': 'Mới', 'Trạng thái': 'Chờ đóng', 'Người tạo': 'Nhập tay trong Sheet' });
-  fillMissing(s, STK, 'T', { 'Tình trạng': 'Còn hàng' });
+  if (hit) { const r = forRole(hit, role); r.cached = true; return r; }
+  let o = table(TAB.ORD, ORD), s = table(TAB.STK, STK);
+  // Chỉ khi cần ghi (cài đặt lần đầu / dòng nhập tay chưa có ID) mới xin khoá, xong trả ngay
+  const setupDone = !!PropertiesService.getScriptProperties().getProperty('setup_v5');
+  if (!setupDone || needFill(o, ORD) || needFill(s, STK)) {
+    const lock = LockService.getScriptLock();
+    if (lock.tryLock(20000)) {
+      try {
+        o = table(TAB.ORD, ORD); s = table(TAB.STK, STK);
+        ensureSetup(o);
+        fillMissing(o, ORD, 'D', { 'Nguồn': 'Mới', 'Trạng thái': 'Chờ đóng', 'Người tạo': 'Nhập tay trong Sheet' });
+        fillMissing(s, STK, 'T', { 'Tình trạng': 'Còn hàng' });
+        SpreadsheetApp.flush();
+      } finally { lock.releaseLock(); }
+    }
+  }
   const orders = [], stock = [];
   for (let r = 1; r < o.vals.length; r++) if (String(cellOf(o, r, ORD.id)).trim() !== '') orders.push(rowObj(o, ORD, r));
   for (let r = 1; r < s.vals.length; r++) if (String(cellOf(s, r, STK.id)).trim() !== '') stock.push(rowObj(s, STK, r));
-  const res = { role: role, serverTime: nowStr(), orders: orders, stock: stock, cats: readCats(), comments: readLog(TAB.CMT, 3000), log: readLog(TAB.LOG, 2000), checks: readTabN(TAB.CHK, CHK_HEADER, 400) };
-  if (role === 'chu') { res.pricing = readPricing(); res.closes = readTabN(TAB.CLS, CLS_HEADER, 120); }   // giá và tiền chỉ trả về cho Chủ
-  res.rev = rev;
-  cachePut(ck, res);
-  return res;
+  const base = { serverTime: nowStr(), orders: orders, stock: stock, cats: readCats(), comments: readLog(TAB.CMT, 3000), log: readLog(TAB.LOG, 2000), checks: readTabN(TAB.CHK, CHK_HEADER, 400),
+    pricing: readPricing(), closes: readTabN(TAB.CLS, CLS_HEADER, 120), rev: rev };
+  if (getRev() === rev) cachePut(ck, base);              // có lệnh lưu chen vào trong lúc đọc thì không lưu đệm
+  return forRole(base, role);
 }
 
 /* ---------- Ghi ---------- */
