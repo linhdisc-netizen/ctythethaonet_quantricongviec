@@ -98,33 +98,43 @@ function buildGroups() {
 const groupOf = id => S.groups.find(g => g.id === id);
 const kemText = g => { const m = {}; g.active.forEach(i => { if (i.kem) m[i.kem] = (m[i.kem] || 0) + 1; }); return Object.entries(m).map(([k, n]) => n > 1 ? `${n}× ${k}` : k).join(', '); };
 
-let busy = 0, chain = Promise.resolve();
-// Ghi lên sheet lần lượt (không chạy song song), xong thì tải lại dữ liệu mới nhất.
+// gen: tăng mỗi khi màn hình có thay đổi mới hơn máy chủ (vừa bấm lưu / vừa nhận kết quả lưu).
+// Lượt tải nào bắt đầu trước đó mà về sau thì là dữ liệu cũ → bỏ, không cho đè lên.
+let busy = 0, chain = Promise.resolve(), gen = 0, needReload = false;
+// Ghi lên sheet lần lượt (không chạy song song).
 function save(ops) {
-  busy++; setSync('Đang lưu…');
-  let fresh = false;
+  busy++; gen++; setSync('Đang lưu…');
+  if (ops.some(o => /^(comment|pricing\.save|month\.close|stocktake\.save)$/.test(o.t))) needReload = true;
   chain = chain.then(() => api('write', { ops })).then(r => {
     if (r.orders && r.stock) {
-      S.orders = mapOrders(r.orders); S.stock = mapStock(r.stock); S.rev = r.rev || S.rev;
-      if (LAST) { LAST.orders = r.orders; LAST.stock = r.stock; LAST.rev = r.rev; saveCache(LAST); }
-      fresh = !ops.some(o => /^(comment|pricing\.save|month\.close|stocktake\.save)$/.test(o.t));
-    }
+      // Chỉ lấy dữ liệu máy chủ khi đây là lượt lưu cuối đang chờ. Nếu còn lượt sau (bấm liên tiếp nhiều đơn),
+      // giữ nguyên màn hình để các đơn vừa bấm không hiện lại; lượt cuối sẽ trả dữ liệu đầy đủ.
+      if (busy === 1) {
+        S.orders = mapOrders(r.orders); S.stock = mapStock(r.stock); S.rev = r.rev || S.rev; gen++;
+        if (LAST) { LAST.orders = r.orders; LAST.stock = r.stock; LAST.rev = r.rev; saveCache(LAST); }
+      }
+    } else needReload = true;                       // máy chủ bản cũ: không trả dữ liệu → tải lại
     const rs = r.results || [];
     if (rs.some(x => x.stockTaken)) toast('Đôi tồn đã có người dùng trước nên đơn được tạo như hàng mới.');
     else if (rs.some(x => x.conflict)) toast('Có đơn vừa được người khác thay đổi. Đã tải lại dữ liệu mới nhất.');
     else { const bad = rs.find(x => x.error); if (bad) toast(bad.error); else if (rs.some(x => x.stockFreed)) toast('Đã đổi mẫu nên đôi tồn được trả lại kho.'); }
-  }).catch(e => toast(e.message)).then(async () => {
+  }).catch(e => { toast(e.message); needReload = true; }).then(async () => {
     busy--;
     if (busy) return;
-    if (fresh) { setSync('Đã lưu ' + new Date().toLocaleTimeString('vi-VN')); if (!typing()) render(); }
-    else await refresh(true);
+    if (needReload) { needReload = false; await refresh(true); }
+    else { setSync('Đã lưu ' + new Date().toLocaleTimeString('vi-VN')); if (!typing()) render(); }
   });
   return chain;
 }
+// Dữ liệu vừa tải đã cũ hơn màn hình? (có thao tác lưu trong lúc chờ, hoặc máy chủ trả bản cũ hơn)
+const staleLoad = (d, g0) => gen !== g0 || busy > 0 || !!(d.rev && S.rev && +d.rev < +S.rev);
 async function refresh(force) {
   if (busy && !force) return;
+  const g0 = gen;
   try {
-    const d = await api('load'); build(d); saveCache(d);
+    const d = await api('load');
+    if (staleLoad(d, g0)) return;                  // bỏ, lượt kiểm tra sau sẽ lấy bản mới
+    build(d); saveCache(d);
     setSync('Đã đồng bộ ' + new Date().toLocaleTimeString('vi-VN'));
     if (!typing()) render();
   } catch (e) {
@@ -155,9 +165,12 @@ function showApp(keepFilters) {
 }
 async function enter(fromCache) {
   setSync(fromCache ? 'Đang cập nhật…' : 'Đang tải…');
+  const g0 = gen;
   const d = await api('load');
   if (!d.role) throw new Error('Không đọc được vai trò');
-  role = d.role; build(d); saveCache(d);
+  role = d.role;
+  if (fromCache && staleLoad(d, g0)) return;     // vừa bấm lưu trên dữ liệu lần trước: giữ màn hình, không đè
+  build(d); saveCache(d);
   try { localStorage.setItem('tts-pw', PW); } catch { /* bỏ qua */ }
   setSync('Đã đồng bộ ' + new Date().toLocaleTimeString('vi-VN'));
   if (fromCache) { if (!typing() && $('#modal').hidden) render(); return; }
