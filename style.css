@@ -376,3 +376,8 @@ body.easy .pend-row .pinfo{font-size:19px}
 /* form Thêm đơn trên điện thoại: nút "Bỏ dòng này" / "+ ghi chú" đủ lớn để bấm */
 @media(max-width:640px){.ahead .linkbtn,[data-a=al-note]{min-height:40px;padding:8px 12px}}
 .note.cg{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:var(--pribg);color:var(--pri)}.note.cg .btn{margin-left:auto}
+/* Kho: tab Cần giao */
+.btn.big.ship{background:var(--pri);border-color:var(--pri);color:#fff}
+.ehead+.btn.big.ship{margin:0 0 14px}
+body.easy nav .cnt.shipc{background:var(--pri)}
+@media(max-width:640px){body.easy nav button{font-size:14px}body.easy nav .ti{font-size:22px}}

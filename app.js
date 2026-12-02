@@ -234,17 +234,18 @@ function render() {
   buildGroups();
   if (tab === 'close' && role !== 'chu') tab = 'orders';
   if (EASY() && tab === 'dash') tab = 'pack';
+  if (!EASY() && tab === 'ship') tab = 'orders';
   const npack = S.groups.filter(g => has(g, 'moi')).length;
   if (EASY()) {
-    // Kho: 3 nút lớn có hình, "Cần đóng" đứng đầu
-    const npend = pendingStock().length;
-    $('#tabs').innerHTML = [['pack', '📦', 'Cần đóng'], ['orders', '📋', 'Đơn hàng'], ['stock', '🏬', 'Tồn kho']].map(([k, ic, t]) =>
-      `<button class="${tab === k ? 'on' : ''}" data-tab="${k}"><span class="ti">${ic}</span><span>${t}</span>${k === 'pack' && npack ? `<i class="cnt">${npack}</i>` : k === 'stock' && npend ? `<i class="cnt warnc">${npend}</i>` : ''}</button>`).join('');
+    // Kho: nút lớn có hình, "Cần đóng" rồi "Cần giao" đứng đầu
+    const npend = pendingStock().length, nship = shipGroups().length;
+    $('#tabs').innerHTML = [['pack', '📦', 'Cần đóng'], ['ship', '🚚', 'Cần giao'], ['orders', '📋', 'Đơn hàng'], ['stock', '🏬', 'Tồn kho']].map(([k, ic, t]) =>
+      `<button class="${tab === k ? 'on' : ''}" data-tab="${k}"><span class="ti">${ic}</span><span>${t}</span>${k === 'pack' && npack ? `<i class="cnt">${npack}</i>` : k === 'ship' && nship ? `<i class="cnt shipc">${nship}</i>` : k === 'stock' && npend ? `<i class="cnt warnc">${npend}</i>` : ''}</button>`).join('');
   } else $('#tabs').innerHTML = TABS.filter(([k]) => k !== 'close' || role === 'chu').map(([k, t]) => {
     const n = k === 'pack' ? npack : k === 'stock' ? pendingStock().length : 0;
     return `<button class="${tab === k ? 'on' : ''}" data-tab="${k}">${t}${n ? ` (${k === 'stock' ? '⏳' : ''}${n})` : ''}</button>`;
   }).join('');
-  ({ orders: vOrders, pack: vPack, stock: vStock, dash: vDash, close: vClose }[tab] || vOrders)();
+  ({ orders: vOrders, pack: vPack, ship: vShipEasy, stock: vStock, dash: vDash, close: vClose }[tab] || vOrders)();
 }
 const badge = s => `<span class="badge b-${s}">${EASY() && s === 'da_dong' ? '✓ ' : ''}${ST[s]}</span>`;
 const opts = (arr, sel) => arr.map(v => `<option ${String(v) === String(sel) ? 'selected' : ''}>${esc(v)}</option>`).join('');
@@ -541,6 +542,19 @@ function vPackEasy() {
       ${n ? `<button class="btn big ok" data-a="g:close" data-g="${g.id}">✓ Đã đóng xong${n > 1 ? ` (${n} đôi)` : ''}</button>` : ''}
       <div class="esub">${!multi && n ? `<button class="btn bad" data-a="g:unavail" data-g="${g.id}">✗ Hết hàng</button>` : ''}<button class="btn" data-a="cm" data-g="${g.id}">💬 Nhắn tin</button></div></div>`;
   }).join('')}${doneHtml}`;
+}
+/* ===== Cần giao (Kho): đơn đã đóng, chưa giao – mọi ngày, cũ nhất trên cùng ===== */
+const shipGroups = () => S.groups.filter(g => g.status === 'da_dong').sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+function vShipEasy() {
+  const gs = shipGroups(), n = gs.reduce((k, g) => k + g.items.filter(i => i.status === 'da_dong').length, 0);
+  if (!gs.length) { $('#main').innerHTML = '<div class="done-all">🚚<b>Không còn đơn nào chờ giao!</b><span>Đơn đóng xong sẽ hiện ở đây để giao cho bên vận chuyển.</span></div>'; return; }
+  $('#main').innerHTML = `<div class="ehead">Còn <b>${gs.length}</b> đơn cần giao · <b>${n}</b> đôi</div>
+  ${gs.length > 1 ? `<button class="btn big ship" data-a="ship-all">🚚 Đã giao hết ${gs.length} đơn</button>` : ''}
+  ${gs.map(g => { const its = g.items.filter(i => i.status === 'da_dong');
+    return `<div class="card ecard"><div class="ecode"><span class="mut">Mã đơn</span>${g.code ? `<b>${esc(fmtCode(g.code))}</b>` : '<b class="nocode">(chưa có mã)</b>'}<span class="mut">Ngày ${fmtD(g.date)}${its.length > 1 ? ` · <b class="many">${its.length} đôi</b>` : ''}</span></div>
+      ${its.map(i => `<div class="ln eln"><div class="einfo">${easyLine(i)}</div></div>`).join('')}
+      <button class="btn big ship" data-a="g:deliver" data-g="${g.id}">🚚 Đã giao</button>
+      <div class="esub"><button class="btn" data-a="cm" data-g="${g.id}">💬 Nhắn tin</button></div></div>`; }).join('')}`;
 }
 function vPack() {
   if (EASY()) return vPackEasy();
@@ -914,6 +928,12 @@ document.addEventListener('click', e => {
       const values = {}; document.querySelectorAll('[data-pr]').forEach(i => { values[i.dataset.pr] = i.value.trim(); });
       S.pricing = { ...(S.pricing || {}), ...values };
       save([{ t: 'pricing.save', values }]); return toast('Đã lưu bảng giá');
+    }
+    case 'ship-all': {
+      const gs = shipGroups(); if (!gs.length) return;
+      if (!confirm(`Đánh dấu "Đã giao" cho cả ${gs.length} đơn?`)) return;
+      const ops = []; gs.forEach(g => g.items.filter(i => i.status === 'da_dong').forEach(i => changeStatus(i, 'da_giao', ops)));
+      save(ops); render(); return toast(`🚚 Đã giao ${gs.length} đơn`);
     }
     case 'deliver-all': {
       const gs = filteredGroups(); if (!gs.length) return;
