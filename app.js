@@ -303,6 +303,7 @@ function vOrders() {
   const dates = [...new Set(S.groups.map(g => g.date))].sort().reverse();
   const base = S.groups.filter(g => !F.date || g.date === F.date);
   const cnt = st => base.filter(g => g.status === st).length;
+  const pairs = st => (st ? base.filter(g => g.status === st) : base).reduce((k, g) => k + g.active.length, 0);
   const rows = filteredGroups();
   const choGiao = S.groups.filter(g => g.status === 'da_dong').length;
   const chips = [['', 'Tất cả', base.length], ...Object.keys(ST).map(k => [k, ST[k], cnt(k)])].filter(([k, , c]) => k === '' || c > 0 || F.st === k);
@@ -316,7 +317,7 @@ function vOrders() {
     ${can('shop') ? '<button class="btn pri" data-a="new">+ Thêm đơn</button>' : ''}
     <details class="more"><summary class="btn ic" aria-label="Thêm tuỳ chọn">⋯</summary><div class="menu">${can('shop') ? '<button data-a="bulk">Dán nhiều đơn</button>' : ''}<button data-a="csv">Xuất CSV</button><button data-a="reload">Tải lại dữ liệu</button></div></details>
   </div>
-  <div class="chips">${chips.map(([k, t, c]) => `<span class="chip ${F.st === k ? 'on' : ''}" data-st="${k}">${t} ${c}</span>`).join('')}</div>
+  <div class="chips">${chips.map(([k, t, c]) => { const p = k === 'cho_giao' ? S.groups.filter(g => g.status === 'da_dong').reduce((q, g) => q + g.active.length, 0) : k === 'huy' ? c : pairs(k); return `<span class="chip ${F.st === k ? 'on' : ''}" data-st="${k}">${t} ${c}${p !== c ? ` <small>(${p} đôi)</small>` : ''}</span>`; }).join('')}</div>
   ${F.st === 'cho_giao' ? `<div class="note cg"><span>🚚 Đơn đã đóng, chưa giao cho bên vận chuyển (tính <b>mọi ngày</b>, cũ nhất ở trên).</span>${canDeliver ? ` <button class="btn ok" data-a="deliver-all">Đã giao hết ${rows.length} đơn</button>` : ''}</div>` : ''}
   <div class="list">${rows.slice(0, 300).map(ordRow).join('') || `<div class="empty">${F.st === 'cho_giao' ? 'Không có đơn nào chờ giao.' : 'Không có đơn nào.'}</div>`}</div>${rows.length > 300 ? `<p class="mut">Đang hiện 300/${rows.length} đơn – hãy lọc theo ngày.</p>` : ''}`;
 }
@@ -671,6 +672,18 @@ const stockBox = (i, btn) => {
 const easyLine = (i, btn) => `<div class="pname">${esc(i.product)}</div><div class="pdet">Size <b>${esc(i.size)}</b> · Màu <b>${esc(cap(i.color))}</b></div>
   ${i.kem ? `<div class="pkem">➕ Kèm: <b>${esc(i.kem)}</b></div>` : ''}${stockBox(i, btn)}${i.note ? `<div class="pnote">📝 ${esc(i.note)}</div>` : ''}`;
 const pendHint = () => { const k = pendingStock().length; return k ? `<button class="pendhint" data-tab="stock">📥 Shop gửi về <b>${k}</b> đôi, chờ chị kiểm → <u>Xem</u></button>` : ''; };
+// Chia danh sách đơn theo ngày, mỗi ngày một tiêu đề: "Hôm nay" hoặc "⚠ Từ ngày trước" (đơn tồn chưa xử lý)
+function byDay(gs, card, pairsOf, oldHint) {
+  const td = today(), days = [...new Set(gs.map(g => g.date))];
+  return days.map(d => {
+    const g2 = gs.filter(g => g.date === d), p = g2.reduce((k, g) => k + pairsOf(g), 0);
+    const ago = Math.round((Date.parse(td) - Date.parse(d)) / 864e5);
+    const head = d === td ? `📅 Hôm nay ${fmtD(d)}` : d < td ? `⚠ Đơn từ ngày ${fmtD(d)} · ${ago === 1 ? 'hôm qua' : ago + ' ngày trước'}` : `📅 Ngày ${fmtD(d)}`;
+    return `<div class="dayhead${d < td ? ' old' : ''}"><div class="dh-row"><b>${head}</b><span>${g2.length} đơn · ${p} đôi</span></div>${d < td && oldHint ? `<div class="dh-note">${oldHint}</div>` : ''}</div>` + g2.map(card).join('');
+  }).join('');
+}
+// Dòng tóm tắt dưới tiêu đề: bao nhiêu đơn hôm nay, bao nhiêu từ ngày trước
+const daySplit = gs => { const td = today(), a = gs.filter(g => g.date === td).length, b = gs.filter(g => g.date < td).length; return b ? `<div class="esplit">Hôm nay <b>${a}</b> đơn · <span class="old">từ ngày trước <b>${b}</b> đơn</span></div>` : ''; };
 function vPackEasy() {
   const gs = S.groups.filter(g => has(g, 'moi')).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
   const lines = gs.flatMap(g => g.items.filter(i => i.status === 'moi'));
@@ -681,10 +694,10 @@ function vPackEasy() {
   const doneHtml = doneG.length ? `<div class="donesec"><div class="dh">✅ Đã đóng hôm nay: <b>${doneG.length}</b> đơn · <b>${doneN}</b> đôi</div>
     ${doneG.map(g => `<div class="drow"><span class="dk">✓</span><div class="dinfo"><b>${g.code ? esc(fmtCode(g.code)) : '(chưa có mã)'}</b><span>${g.items.filter(i => i.status === 'da_dong').map(i => esc(`${i.product} · Size ${i.size} · ${cap(i.color)}`)).join('<br>')}</span></div><button class="btn" data-a="g:undo" data-g="${g.id}">Hoàn tác</button></div>`).join('')}</div>` : '';
   if (!gs.length) { $('#main').innerHTML = pendHint() + '<div class="done-all">🎉<b>Đã đóng hết đơn!</b><span>Có đơn mới app sẽ tự hiện ở đây.</span></div>' + doneHtml; return; }
-  $('#main').innerHTML = `${pendHint()}<div class="ehead">Còn <b>${gs.length}</b> đơn cần đóng · <b>${lines.length}</b> đôi</div>
+  $('#main').innerHTML = `${pendHint()}<div class="ehead">Còn <b>${gs.length}</b> đơn cần đóng · <b>${lines.length}</b> đôi</div>${daySplit(gs)}
   <details class="card pick"><summary>📋 Xem danh sách lấy hàng <span class="mut">(${Object.keys(pick).length} mẫu)</span></summary>
     <div class="picklist">${Object.entries(pick).sort().map(([k, n]) => { const [p, s, c] = k.split('|'); return `<div><span>${esc(p)} · Size <b>${esc(s)}</b> · ${esc(cap(c))}</span><b class="x">× ${n}</b></div>`; }).join('')}</div></details>
-  ${gs.map(g => {
+  ${byDay(gs, g => {
     const todo = g.items.filter(i => i.status === 'moi' || i.status === 'khong_co'), multi = g.active.length > 1;
     const n = g.items.filter(i => i.status === 'moi').length;
     return `<div class="card ecard"><div class="ecode"><span class="mut">Mã đơn</span>${g.code ? `<b>${esc(fmtCode(g.code))}</b>` : '<b class="nocode">(chưa có mã)</b>'}<span class="mut">Ngày ${fmtD(g.date)}${multi ? ` · <b class="many">${g.active.length} đôi</b>` : ''}</span></div>
@@ -694,20 +707,20 @@ function vPackEasy() {
         ${multi ? (i.status === 'moi' ? `<button class="btn bad" data-a="line:khong_co" data-id="${i.id}">Hết hàng</button>` : `<button class="btn" data-a="line:moi" data-id="${i.id}">Có hàng lại</button>`) : ''}</div>`).join('')}
       ${n ? `<button class="btn big ok" data-a="g:close" data-g="${g.id}">✓ Đã đóng xong${n > 1 ? ` (${n} đôi)` : ''}</button>` : ''}
       <div class="esub">${!multi && n ? `<button class="btn bad" data-a="g:unavail" data-g="${g.id}">✗ Hết hàng</button>` : ''}<button class="btn" data-a="cm" data-g="${g.id}">💬 Nhắn tin</button></div></div>`;
-  }).join('')}${doneHtml}`;
+  }, g => g.items.filter(i => i.status === 'moi').length, 'Các đơn này vẫn đang <b>Chờ đóng</b>. Nếu đã đóng rồi thì bấm <b>"✓ Đã đóng xong"</b> để app cập nhật.')}${doneHtml}`;
 }
 /* ===== Cần giao (Kho): đơn đã đóng, chưa giao – mọi ngày, cũ nhất trên cùng ===== */
 const shipGroups = () => S.groups.filter(g => g.status === 'da_dong').sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
 function vShipEasy() {
   const gs = shipGroups(), n = gs.reduce((k, g) => k + g.items.filter(i => i.status === 'da_dong').length, 0);
   if (!gs.length) { $('#main').innerHTML = '<div class="done-all">🚚<b>Không còn đơn nào chờ giao!</b><span>Đơn đóng xong sẽ hiện ở đây để giao cho bên vận chuyển.</span></div>'; return; }
-  $('#main').innerHTML = `<div class="ehead">Còn <b>${gs.length}</b> đơn cần giao · <b>${n}</b> đôi</div>
+  $('#main').innerHTML = `<div class="ehead">Còn <b>${gs.length}</b> đơn cần giao · <b>${n}</b> đôi</div>${daySplit(gs)}
   ${gs.length > 1 ? `<button class="btn big ship" data-a="ship-all">🚚 Đã giao hết ${gs.length} đơn</button>` : ''}
-  ${gs.map(g => { const its = g.items.filter(i => i.status === 'da_dong');
+  ${byDay(gs, g => { const its = g.items.filter(i => i.status === 'da_dong');
     return `<div class="card ecard"><div class="ecode"><span class="mut">Mã đơn</span>${g.code ? `<b>${esc(fmtCode(g.code))}</b>` : '<b class="nocode">(chưa có mã)</b>'}<span class="mut">Ngày ${fmtD(g.date)}${its.length > 1 ? ` · <b class="many">${its.length} đôi</b>` : ''}</span></div>
       ${its.map(i => `<div class="ln eln"><div class="einfo">${easyLine(i)}</div></div>`).join('')}
       <button class="btn big ship" data-a="g:deliver" data-g="${g.id}">🚚 Đã giao</button>
-      <div class="esub"><button class="btn" data-a="cm" data-g="${g.id}">💬 Nhắn tin</button></div></div>`; }).join('')}`;
+      <div class="esub"><button class="btn" data-a="cm" data-g="${g.id}">💬 Nhắn tin</button></div></div>`; }, g => g.items.filter(i => i.status === 'da_dong').length, 'Đã đóng nhưng chưa bấm <b>"🚚 Đã giao"</b>. Giao rồi thì bấm để cập nhật.')}`;
 }
 function vPack() {
   if (EASY()) return vPackEasy();
@@ -947,6 +960,8 @@ function vDash() {
   const L = live.flatMap(g => g.active);
   const by = f => L.reduce((m, o) => (m[f(o)] = (m[f(o)] || 0) + 1, m), {});
   const c = s => G.filter(g => g.status === s).length;
+  const cp = (...st) => G.filter(g => st.includes(g.status)).reduce((k, g) => k + g.active.length, 0);
+  const pp = (k, p) => p !== k ? ` (${p} đôi)` : '';
   const fromStock = L.filter(o => o.fromStock).length;
   const hoanN = L.filter(o => o.status === 'hoan').length, delivered = L.filter(o => o.status === 'da_giao' || o.status === 'hoan').length, hoanRate = delivered ? (hoanN / delivered * 100).toFixed(1).replace(/.0$/, '').replace('.', ',') : 0;
   const stale = S.groups.filter(g => (g.status === 'moi' || g.status === 'khong_co') && g.date < today());
@@ -955,10 +970,10 @@ function vDash() {
     <span class="mut">Dữ liệu lấy trực tiếp từ Google Sheet</span></div>
   <div class="grid">
     <div class="stat"><b>${live.length}</b><span>đơn (${L.length} đôi)</span></div>
-    <div class="stat"><b>${c('da_giao')}</b><span>đã giao</span></div>
-    <div class="stat"><b>${c('moi') + c('da_dong')}</b><span>chưa giao xong</span></div>
-    <div class="stat"><b>${c('khong_co')}</b><span>không có hàng</span></div>
-    <div class="stat"><b>${c('huy')}</b><span>đã hủy</span></div>
+    <div class="stat"><b>${c('da_giao')}</b><span>đơn đã giao${pp(c('da_giao'), cp('da_giao'))}</span></div>
+    <div class="stat"><b>${c('moi') + c('da_dong')}</b><span>đơn chưa giao xong${pp(c('moi') + c('da_dong'), cp('moi', 'da_dong'))}</span></div>
+    <div class="stat"><b>${c('khong_co')}</b><span>đơn không có hàng${pp(c('khong_co'), cp('khong_co'))}</span></div>
+    <div class="stat"><b>${c('huy')}</b><span>đơn đã hủy</span></div>
     <div class="stat"><b>${hoanN}</b><span>đôi đã hoàn (${hoanRate}% số đôi đã giao)</span></div>
     <div class="stat"><b>${L.length ? Math.round(fromStock / L.length * 100) : 0}%</b><span>đôi lấy từ hàng tồn</span></div>
     <div class="stat"><b>${availStock().length}</b><span>đôi còn trong kho</span></div></div>

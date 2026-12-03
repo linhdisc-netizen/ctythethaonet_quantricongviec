@@ -417,3 +417,11 @@ body.easy .pstock2 .ps-b{min-height:46px;font-size:16px}
 @media(max-width:640px){.agrid.e3{grid-template-columns:.9fr 1.6fr}}
 /* chọn màu theo mẫu: màu cũ sai danh mục */
 select.badsel{border-color:var(--bad);color:var(--bad)}
+/* Kho: chia đơn theo ngày */
+.esplit{margin:-6px 2px 12px;font-size:16px}.esplit .old{color:var(--warn)}
+.dayhead{margin:16px 2px 8px;padding:8px 12px;border-radius:12px;background:var(--pribg);color:var(--pri)}
+.dayhead .dh-row{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline}
+.dayhead .dh-row b{font-size:17px}.dayhead .dh-row span{font-weight:600}
+.dayhead.old{background:var(--warnbg);color:var(--warn);border:2px solid var(--warn)}
+.dayhead .dh-note{margin-top:4px;font-size:15px;color:var(--tx)}
+.chip small{opacity:.8}
